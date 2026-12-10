@@ -32,11 +32,11 @@ test("one token toolbar button leads to zone list and a searchable preset inbox 
   const open=controls.tokens.tools.magicZones.onChange;
   const find=name=>walk(body).find(e=>e.textContent===name);
   const click=async name=>{const el=find(name);assert.ok(el,name);el.dispatchEvent(new Event("click"));await new Promise(r=>setImmediate(r));};
-  await open();assert.equal(find("Рост растений"),undefined);
-  await click("Новая зона");assert.ok(find("Рост растений"));assert.ok(find("Разместить самому"));assert.ok(find("Передать игроку"));
+  await open();assert.equal(find("Рост растений (Plant Growth)"),undefined);
+  await click("Новая зона");assert.ok(find("Рост растений (Plant Growth)"));assert.ok(find("Разместить самому"));assert.ok(find("Передать игроку"));
   const search=walk(body).find(e=>e.tag==="input");
   search.value="невозможный запрос";search.dispatchEvent(new Event("input"));
-  assert.equal(find("Рост растений"),undefined);assert.ok(find("Нет готовых пресетов по этому запросу."));
+  assert.equal(find("Рост растений (Plant Growth)"),undefined);assert.ok(find("Нет готовых пресетов по этому запросу."));
   await click("Закрыть");game.user.isGM=false;await open();
   assert.equal(find("Новая зона"),undefined);
 });

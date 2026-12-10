@@ -19,3 +19,5 @@ export function findPresets(query="") {
   const filter=query.trim().toLocaleLowerCase("ru");
   return AVAILABLE_PRESETS.filter(p=>[p.name,p.english,p.group,p.source??""].some(text=>text.toLocaleLowerCase("ru").includes(filter)));
 }
+
+export const presetLabel=p=>p.english?p.name+" ("+p.english+")":p.name;

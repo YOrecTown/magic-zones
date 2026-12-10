@@ -1,4 +1,4 @@
-// Rules profiles; not yet connected to Foundry Region events.
+// Rules profiles shared by native Region handlers and unit tests.
 const profiles={
   "create-bonfire":{2014:["cast","enter-first","end"]},
   entangle:{2014:["cast"],2024:["cast"]},

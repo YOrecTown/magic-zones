@@ -1,8 +1,8 @@
 import {sanitizeDraft,canSubmit,newestDraft,zoneAppearance,squareGrid,repositionRegion,suppressRegionPreview,TTL} from "./geometry.mjs";
 import {editOnMap,disposeEditor} from "./editor.mjs";
-import {PLANT_GROWTH,GREASE,findPresets} from "./presets.mjs";
+import {PLANT_GROWTH,GREASE,findPresets,presetLabel} from "./presets.mjs";
 import {displayShapes,placeManualZone} from "./manual-zones.mjs";
-import {registerSavingZone,createGrease,greaseShape,expireGrease} from "./ground-spells.mjs";
+import {registerSavingZone,createGrease,greaseShape,expireGrease,manualZoneTurn,renderZoneCard,clearZoneConditions} from "./ground-spells.mjs";
 import {registerTokenTerrain,tokenTerrainBehavior,applyTokenExclusions,TERRAIN_NAME} from "./token-terrain.mjs";
 
 const ID="magic-zones", LABEL=PLANT_GROWTH.name;
@@ -201,7 +201,7 @@ async function startManual(preset){
   number("depth","Длина полосы или толщина кольца, "+unit,convert(preset.depthFeet??(preset.shape==="rectangle"?preset.feet:undefined)),0.01);
   number("angle","Поворот полосы, °",0);
   const result=await D().input({
-    window:{title:preset.name},content:node.outerHTML,modal:true,rejectClose:false,
+    window:{title:presetLabel(preset)},content:node.outerHTML,modal:true,rejectClose:false,
     ok:{label:"Выбрать место",callback:(_event,button)=>{
       const f=button.form.elements;return {shape:f.shape.value,size:f.size.valueAsNumber,depth:f.depth.valueAsNumber,
         angle:f.angle.valueAsNumber||0,edition:Number(f.edition?.value??editions[0])||null};
@@ -212,7 +212,7 @@ async function startManual(preset){
   if(!displayShapes(ctx,result,{x:ctx.bounds.x,y:ctx.bounds.y}).length){
     warn("Проверь размеры шаблона. Для кольца толщина должна быть меньше радиуса.");manager(true,"create");return;
   }
-  editOnMap(ctx,null,{title:preset.name,shapeAt:p=>displayShapes(ctx,result,p),
+  editOnMap(ctx,null,{title:presetLabel(preset),shapeAt:p=>displayShapes(ctx,result,p),
     onCancel:()=>manager(true,"create"),
     onSave:async shapes=>{
       const region=await placeManualZone(game.scenes.get(ctx.sceneId),ctx,preset,result.edition,shapes);
@@ -225,7 +225,7 @@ async function startGround(preset){
   const ctx=context();if(!ctx)return;
   const floor=Number.isFinite(canvas.level.elevation?.bottom)?canvas.level.elevation.bottom:0;
   const mode=preset.id, save=mode!=="spike-growth";
-  const dcInput=save?'<label>Сл '+(mode==="entangle"?"Силы":"Ловкости")+' <input name="dc" type="number" min="1" max="40" required autofocus></label>':"";
+  const dcInput=save?'<label>Сложность спасброска ('+(mode==="entangle"?"Сила":"Ловкость")+') <input name="dc" type="number" min="1" max="40" required autofocus></label>':"";
   const caster=document.createElement("select");caster.name="casterId";
   const blank=document.createElement("option");blank.textContent="Выбери токен заклинателя для 2024";blank.value="";caster.append(blank);
   if(mode==="entangle")for(const t of canvas.scene.tokens){
@@ -234,21 +234,22 @@ async function startGround(preset){
   const extra=mode==="entangle"?"<label>Заклинатель (только для правила 2024)"+caster.outerHTML+"</label>":
     mode==="web"?'<label><input name="surfaceWeb" type="checkbox"> Паутина на поверхности (слой 5 фт / 1,5 м)</label>':
     mode==="create-bonfire"?'<label>Уровень заклинателя <select name="tier"><option value="1">1–4 (1к8)</option><option value="2">5–10 (2к8)</option><option value="3">11–16 (3к8)</option><option value="4">17+ (4к8)</option></select></label>':"";
-  const tips=mode==="grease"?"Длится 1 минуту игрового времени. Модуль запрашивает спасброски; «Сбит с ног» накладывает ГМ.":
-    mode==="web"?"Требуется опора. Горение, состояния и потерю концентрации пока ведёт ГМ. При потере концентрации нажми «Снять».":
-    mode==="entangle"?"ГМ ведёт состояния и концентрацию. При потере концентрации нажми «Снять».":
-    mode==="create-bonfire"?"Редакция 2014, официальное дополнение. Урон, поджог предметов и концентрацию ведёт ГМ.":"Движение замедляется. Урон 2к4 за каждые 5 футов, маскировку и концентрацию ведёт ГМ.";
+  const tips=mode==="grease"?"При появлении, при входе и в конце хода. На провале мастер может сбить цель с ног из чата.":
+    mode==="web"?"Не при появлении: спасбросок при первом входе на ходу и в начале своего хода. Нужно крепление. Огонь и концентрацию ведёт мастер.":
+    mode==="entangle"?"При появлении: спасбросок Силы. В 2024 заклинатель не бросает. Освобождение позже — отдельная проверка действием. Концентрацию ведёт мастер.":
+    mode==="create-bonfire"?"При появлении, первом входе за ход и в конце хода. При провале мастер подтверждает огненный урон. Концентрацию ведёт мастер.":
+    "Движение по земле: 2к4 колющего за каждые 5 фт / 1,5 м внутри зоны. Мастер подтверждает урон в чате. Маскировка и концентрация вручную.";
   const editionForm=mode==="create-bonfire"?'<input type="hidden" name="edition" value="2014">':
     '<label>Редакция D&D <select name="edition"><option value="2024">2024</option><option value="2014">2014</option></select></label>';
   const content='<div class="mz-dialog">'+editionForm+
-    dcInput+extra+
+    dcInput+extra+(mode==="entangle"?"":'<label><input name="exploration" type="checkbox" checked> Вне боя: реагировать на движение токенов</label>')+
     '<label>Высота пола на сцене <input name="floor" type="number" step="any" value="'+floor+'" required></label>'+
     "<p>"+tips+"</p></div>";
   const options=await D().input({
-    window:{title:preset.name},content,
+    window:{title:presetLabel(preset)},content,
     ok:{label:"Выбрать место",callback:(_e,button)=>{
       const f=button.form.elements;return {dc:f.dc?.valueAsNumber,edition:Number(f.edition.value),floor:f.floor.valueAsNumber,
-        casterId:f.casterId?.value||null,surfaceWeb:!!f.surfaceWeb?.checked,tier:Number(f.tier?.value)||null,preset:mode};
+        casterId:f.casterId?.value||null,exploration:f.exploration?.checked!==false,surfaceWeb:!!f.surfaceWeb?.checked,tier:Number(f.tier?.value)||null,preset:mode};
     }},rejectClose:false,modal:true
   });
   if(!options)return;
@@ -258,7 +259,7 @@ async function startGround(preset){
   if(canvas.scene?.id!==ctx.sceneId||canvas.level?.id!==ctx.levelId)return;
   if(mode==="entangle"&&options.edition===2024&&!canvas.scene.tokens.has(options.casterId)){warn("Для версии 2024 выбери токен заклинателя.");manager(true,"create");return;}
   ctx.floor=options.floor;
-  editOnMap(ctx,null,{title:preset.name,shapeAt:p=>greaseShape(p,ctx,mode),
+  editOnMap(ctx,null,{title:presetLabel(preset),shapeAt:p=>greaseShape(p,ctx,mode),
     onCancel:()=>manager(true,"create"),
     onSave:async shapes=>{
       const s=shapes[0], scene=game.scenes.get(ctx.sceneId);
@@ -357,7 +358,7 @@ function manager(force=false,view="active"){
       list.replaceChildren();
       for(const preset of findPresets(search.value??"").filter(p=>(!(p.id===GREASE.id||p.ground)||game.system?.id==="dnd5e")&&(p.automation!=="manual"||manual.checked||Boolean(search.value?.trim())))){
         const entry=document.createElement("div"), name=document.createElement("strong"), desc=document.createElement("p");
-        name.textContent=preset.name;
+        name.textContent=presetLabel(preset);
         desc.textContent=(preset.automation==="manual"?"Ручные эффекты · ":"")+preset.group+" · D&D "+preset.editions+" · "+preset.summary;
         entry.className="mz-row";entry.append(name,desc);list.append(entry);
         if(preset.id===PLANT_GROWTH.id){
@@ -385,6 +386,17 @@ function manager(force=false,view="active"){
     if(s?.levelId!==ctx.levelId)continue;
     if(s.type==="active"&&game.user.isGM){
       const r=row(region.name); const swatch=document.createElement("i"); swatch.className="mz-swatch";swatch.style.backgroundColor=String(region.color);r.prepend(swatch);
+      if(!s.automation&&["web","grease","create-bonfire"].includes(s.preset)){
+        const start=s.preset==="web";
+        btn(r,start?"Начало хода выбранных":"Конец хода выбранных",async()=>{
+          const selected=canvas.tokens?.controlled??[];
+          if(!selected.length){warn("Сначала выдели токен на карте.");return;}
+          let sent=0;
+          for(const token of selected)if(await manualZoneTurn(region,token.document,start?"start":"end"))sent++;
+          if(!sent)warn("Выбранные токены не попадают в действующую зону на этой высоте.");
+          else info("Спасбросков в чате: "+sent);
+        });
+      }
       if((s.preset&&s.preset!==PLANT_GROWTH.id)||s.automation==="manual"){btn(r,"Снять",async()=>{panelClose();await removeZone(region)});continue;}
       btn(r,"Изменить",()=>{panelClose();localSceneEdit(region)});
       btn(r,"Перенести",()=>{panelClose();localSceneEdit(region,{moving:true})});
@@ -404,6 +416,8 @@ function manager(force=false,view="active"){
 Hooks.once("init",()=>{registerTokenTerrain();registerSavingZone();});
 Hooks.once("ready",run(expireGrease));
 Hooks.on("updateWorldTime",run(expireGrease));
+Hooks.on("renderChatMessageHTML",renderZoneCard);
+Hooks.on("deleteRegion",run(clearZoneConditions));
 Hooks.on("getSceneControlButtons",controls=>{
   const tokens=controls.tokens;
   if(!tokens?.tools)return;
