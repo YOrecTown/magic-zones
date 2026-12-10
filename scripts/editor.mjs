@@ -13,7 +13,7 @@ function drawShape(parent,s,attrs={}) {
   if(s.type==="polygon") return svg("polygon",{points:s.points.join(" "),...attrs},parent);
 }
 export function disposeEditor() { document.querySelector(".mz-editor")?.dispatchEvent(new Event("mz-close")); }
-export function editOnMap(context,existing,{onSave,onCancel,onClose,delegated=false,moving=false}={}) {
+export function editOnMap(context,existing,{onSave,onCancel,onClose,delegated=false,moving=false,shapeAt=null,title="Рост растений"}={}) {
   disposeEditor();
   const view=canvas.app.canvas ?? canvas.app.view;
   if (!view?.getBoundingClientRect || !canvas.stage) throw Error("Нет доступа к карте.");
@@ -56,9 +56,11 @@ export function editOnMap(context,existing,{onSave,onCancel,onClose,delegated=fa
     dirty=false;lastProjection=projection;layer.replaceChildren();
     const root=svg("g",{transform:"matrix("+[(u.x-p.x)*sx,(u.y-p.y)*sy,(v.x-p.x)*sx,(v.y-p.y)*sy,r.left+p.x*sx,r.top+p.y*sy].join(" ")+")"},layer);
     const floated=stage==="center"&&anchor&&hover?relocateShapes(anchor,hover,context.grid,context.bounds):null;
-    const shape=stage==="center"?(floated?.[0]??(hover?{type:"circle",...hover,radius:context.radius}:null)):base;
+    const shape=stage==="center"?(floated?.[0]??(hover?(shapeAt?shapeAt(hover):{type:"circle",...hover,radius:context.radius}):null)):base;
     const visibleHoles=stage==="center"?(floated?.slice(1)??[]):holes;
-    if(shape){
+    if(shapeAt&&shape){
+      drawShape(root,shape,{fill:"#d49a3b","fill-opacity":.28,stroke:"#ffc36b","stroke-width":2,"vector-effect":"non-scaling-stroke"});
+    }else if(shape){
       const defs=svg("defs",{},root);
       const mask=svg("mask",{id:maskId,maskUnits:"userSpaceOnUse",x:shape.x-shape.radius-4,y:shape.y-shape.radius-4,width:shape.radius*2+8,height:shape.radius*2+8},defs);
       drawShape(mask,shape,{fill:"white"}); for(const h of visibleHoles)drawShape(mask,h,{fill:"black"});
@@ -103,8 +105,9 @@ export function editOnMap(context,existing,{onSave,onCancel,onClose,delegated=fa
   function render(){
     dirty=true;panel.replaceChildren();
     const heading=document.createElement("strong"), copy=document.createElement("p"), row=document.createElement("div");
-    heading.textContent="Рост растений · "+(stage==="holes"?"2 из 2: свободные проходы":"1 из 2: место зоны");
+    heading.textContent=title+" · "+(stage==="holes"?"2 из 2: свободные проходы":"1 из 2: место зоны");
     copy.textContent=painting()?((tool==="open"?"Открывай проход":"Возвращай заросли")+" по клеткам: щёлкай или веди мышью с зажатой левой кнопкой. Можно сразу сохранить.") : busy?"Сохраняю…":stage==="center"?(anchor?"Щёлкни по новому месту. Проходы перемещаются вместе с зоной.":"Щёлкни на карте там, где должен быть центр круга."):stage==="confirm"?"Нажми «Подтвердить место», чтобы выбрать свободные проходы.":tool==="rect"?(vertices.length?context.grid?"Щёлкни по последней клетке прохода. Для одной клетки щёлкни в неё снова.":"Щёлкни по противоположному углу прохода.":context.grid?"Щёлкни по первой клетке прохода.":"Щёлкни по первому углу прохода."):"Цветная заливка — заросли. Чтобы оставить участок свободным, нажми «Добавить проход». Проходов: "+holes.length;
+    if(shapeAt)copy.textContent=busy?"Сохраняю…":stage==="center"?"Щёлкни на карте там, где должен быть центр квадрата.":"Проверь место и нажми «Разместить зону».";
     row.className="mz-actions";panel.append(heading,copy,row);
     const btn=(label,fn,primary=false,disabled=false)=>{
       const b=document.createElement("button");b.type="button";b.textContent=label;b.disabled=busy||disabled;
@@ -117,7 +120,8 @@ export function editOnMap(context,existing,{onSave,onCancel,onClose,delegated=fa
       btn("Отменить изменения",cancel);
       return;
     }
-    if(stage==="confirm"){btn("Подтвердить место",()=>{stage="holes";render()},true);btn("Выбрать заново",back);}
+    if(shapeAt&&stage==="confirm"){btn("Разместить зону",save,true);btn("Выбрать заново",back);}
+    else if(stage==="confirm"){btn("Подтвердить место",()=>{stage="holes";render()},true);btn("Выбрать заново",back);}
     if(stage==="holes"){
       if(tool==="rect")btn("Отменить прямоугольник",back);
       else{
@@ -153,7 +157,8 @@ export function editOnMap(context,existing,{onSave,onCancel,onClose,delegated=fa
         const clean=sanitizeDraft(moved,context);
         if(!clean){ui.notifications.warn("Не удалось перенести геометрию проходов. Исходная зона не изменена.");return;}
         [base,...holes]=clean;
-      }else base={type:"circle",x:p.x,y:p.y,radius:context.radius,gridBased:false};
+      }else base=shapeAt?shapeAt(p):{type:"circle",x:p.x,y:p.y,radius:context.radius,gridBased:false};
+      if(!base)return;
       changed=true; stage="confirm";
     }
     else if(tool==="rect"){

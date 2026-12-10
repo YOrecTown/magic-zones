@@ -1,6 +1,7 @@
 import {sanitizeDraft,canSubmit,newestDraft,zoneAppearance,squareGrid,repositionRegion,suppressRegionPreview,TTL} from "./geometry.mjs";
 import {editOnMap,disposeEditor} from "./editor.mjs";
-import {PLANT_GROWTH,findPresets} from "./presets.mjs";
+import {PLANT_GROWTH,GREASE,findPresets} from "./presets.mjs";
+import {registerSavingZone,createGrease,greaseShape,expireGrease} from "./ground-spells.mjs";
 import {registerTokenTerrain,tokenTerrainBehavior,applyTokenExclusions,TERRAIN_NAME} from "./token-terrain.mjs";
 
 const ID="magic-zones", LABEL=PLANT_GROWTH.name;
@@ -23,7 +24,7 @@ function context() {
   if(!metric&&!["","ft","foot","feet","ф","фт","фут","футы","футов","'"].includes(unit)){
     warn("Неизвестные единицы сцены. Для первого теста выбери футы или метры.");return null;
   }
-  return {sceneId:canvas.scene.id,levelId:canvas.level.id,radius:(metric?30:100)*d.distancePixels,grid:squareGrid(canvas.grid),
+  return {sceneId:canvas.scene.id,levelId:canvas.level.id,distancePixels:d.distancePixels,metric,radius:(metric?30:100)*d.distancePixels,grid:squareGrid(canvas.grid),
     bounds:{x:p.x,y:p.y,width:p.width,height:p.height}};
 }
 
@@ -172,6 +173,36 @@ async function receive(region,changed,userId) {
 }
 
 const D=()=>foundry.applications.api.DialogV2;
+async function startGrease(){
+  if(!game.user.isGM||game.system?.id!=="dnd5e")return;
+  const ctx=context();if(!ctx)return;
+  const floor=Number.isFinite(canvas.level.elevation?.bottom)?canvas.level.elevation.bottom:0;
+  const content='<div class="mz-dialog"><label>Редакция D&D <select name="edition"><option value="2024">2024</option><option value="2014">2014</option></select></label>'+
+    '<label>Сл спасброска Ловкости <input name="dc" type="number" min="1" max="40" required autofocus></label>'+
+    '<label>Высота пола на сцене <input name="floor" type="number" step="any" value="'+floor+'" required></label>'+
+    '<p>Зона длится 1 минуту игрового времени. Модуль отправит запросы спасбросков; «Сбит с ног» накладывает мастер после провала.</p></div>';
+  const options=await D().input({
+    window:{title:GREASE.name},content,
+    ok:{label:"Выбрать место",callback:(_e,button)=>{
+      const f=button.form.elements;return {dc:f.dc.valueAsNumber,edition:Number(f.edition.value),floor:f.floor.valueAsNumber};
+    }},rejectClose:false,modal:true
+  });
+  if(!options)return;
+  if(!Number.isInteger(options.dc)||options.dc<1||options.dc>40||!Number.isFinite(options.floor)){
+    warn("Укажи Сл от 1 до 40 и высоту пола.");manager(true,"create");return;
+  }
+  if(canvas.scene?.id!==ctx.sceneId||canvas.level?.id!==ctx.levelId)return;
+  ctx.floor=options.floor;
+  editOnMap(ctx,null,{title:GREASE.name,shapeAt:p=>greaseShape(p,ctx),
+    onCancel:()=>manager(true,"create"),
+    onSave:async shapes=>{
+      const s=shapes[0], scene=game.scenes.get(ctx.sceneId);
+      const colorUsed=scenes(scene).filter(r=>state(r)?.type==="active"&&state(r)?.levelId===ctx.levelId).map(r=>String(r.color));
+      const region=await createGrease(scene,ctx,{x:s.x+s.width/2,y:s.y+s.height/2},{...options,colorUsed});
+      info("Сохранено: "+region.name);
+    }
+  });
+}
 async function choosePlayer(target) {
   const users=Array.from(game.users).filter(u=>u.active&&!u.isGM);
   if(!users.length){warn("Нет подключённых игроков.");return;}
@@ -256,7 +287,7 @@ function manager(force=false,view="active"){
     panel.append(search,list);
     function fill(){
       list.replaceChildren();
-      for(const preset of findPresets(search.value??"")){
+      for(const preset of findPresets(search.value??"").filter(p=>p.id!==GREASE.id||game.system?.id==="dnd5e")){
         const entry=document.createElement("div"), name=document.createElement("strong"), desc=document.createElement("p");
         name.textContent=preset.name;
         desc.textContent=preset.group+" · D&D "+preset.editions+" · "+preset.summary;
@@ -264,7 +295,7 @@ function manager(force=false,view="active"){
         if(preset.id===PLANT_GROWTH.id){
           btn(entry,"Разместить самому",()=>{panelClose();localSceneEdit()});
           btn(entry,"Передать игроку",async()=>{panelClose();await choosePlayer()});
-        }
+        }else if(preset.id===GREASE.id)btn(entry,"Разместить",async()=>{panelClose();await startGrease()});
       }
       if(!list.children.length){const none=document.createElement("p");none.textContent="Нет готовых пресетов по этому запросу.";list.append(none);}
     }
@@ -285,6 +316,7 @@ function manager(force=false,view="active"){
     if(s?.levelId!==ctx.levelId)continue;
     if(s.type==="active"&&game.user.isGM){
       const r=row(region.name); const swatch=document.createElement("i"); swatch.className="mz-swatch";swatch.style.backgroundColor=String(region.color);r.prepend(swatch);
+      if(s.preset===GREASE.id){btn(r,"Снять",async()=>{panelClose();await removeZone(region)});continue;}
       btn(r,"Изменить",()=>{panelClose();localSceneEdit(region)});
       btn(r,"Перенести",()=>{panelClose();localSceneEdit(region,{moving:true})});
       btn(r,"Передать правку",async()=>{panelClose();await choosePlayer(region)});
@@ -300,7 +332,9 @@ function manager(force=false,view="active"){
   document.body.append(panel);
 }
 
-Hooks.once("init",registerTokenTerrain);
+Hooks.once("init",()=>{registerTokenTerrain();registerSavingZone();});
+Hooks.once("ready",run(expireGrease));
+Hooks.on("updateWorldTime",run(expireGrease));
 Hooks.on("getSceneControlButtons",controls=>{
   const tokens=controls.tokens;
   if(!tokens?.tools)return;
