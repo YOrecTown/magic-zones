@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import {resolve} from "node:path";
 import {pathToFileURL} from "node:url";
 const hooks = new Map();
-globalThis.Hooks = { on: (name, callback) => hooks.set(name, callback) };
+globalThis.Hooks = { on: (name, callback) => hooks.set(name, callback), once: (name, callback) => hooks.set(name, callback) };
 await import(pathToFileURL(resolve(process.argv[2], "scripts/main.mjs")).href);
 const toolHook = hooks.get("getSceneControlButtons");
 assert.equal(typeof toolHook, "function", "Module registered the Foundry controls hook");

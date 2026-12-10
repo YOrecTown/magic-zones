@@ -1,4 +1,4 @@
-export const MAX_HOLES = 24;
+export const MAX_HOLES = 256;
 export const MAX_VERTICES = 40;
 export const TTL = 10 * 60 * 1000;
 
@@ -128,4 +128,76 @@ export function zoneAppearance(visibility,used=[]) {
 export function newestDraft(entries,userId,levelId,time) {
   return entries.filter(d=>d.type==="draft"&&d.player===userId&&d.levelId===levelId&&d.expires>time)
     .sort((a,b)=>(b.issuedAt??b.expires)-(a.issuedAt??a.expires))[0];
+}
+
+const MAX_BRUSH_CELLS=16384;
+function inPolygon(x,y,points){
+  let inside=false;
+  for(let i=0,j=points.length-2;i<points.length;j=i,i+=2){
+    const ax=points[i],ay=points[i+1],bx=points[j],by=points[j+1];
+    if((ay>y)!==(by>y)&&x<(bx-ax)*(y-ay)/(by-ay)+ax)inside=!inside;
+  }
+  return inside;
+}
+
+export function paintCells(holes,a,b,grid,bounds,open) {
+  if(!grid||!pointOK(a,bounds)||!pointOK(b,bounds))return null;
+  const s=grid.size, origin=grid.corner({x:0,y:0}), map=new Map();
+  const indices=p=>{
+    const c=grid.corner(p);
+    return [Math.round((c.x-origin.x)/s),Math.round((c.y-origin.y)/s)];
+  };
+  const cellKey=(j,i)=>j+","+i;
+  const mark=(j,i,enabled)=>{if(enabled)map.set(cellKey(j,i),[j,i]);else map.delete(cellKey(j,i));};
+  for(const h of holes){
+    let low, high, polygon;
+    if(h.type==="rectangle"){low=h; high={x:h.x+h.width,y:h.y+h.height};}
+    else if(h.type==="polygon"){
+      polygon=h.points;
+      const xs=polygon.filter((_,i)=>!(i%2)),ys=polygon.filter((_,i)=>i%2);
+      low={x:Math.min(...xs),y:Math.min(...ys)};high={x:Math.max(...xs),y:Math.max(...ys)};
+    }else continue;
+    const [ja,ia]=indices({x:low.x+.001,y:low.y+.001});
+    const [jb,ib]=indices({x:high.x-.001,y:high.y-.001});
+    if((jb-ja+1)*(ib-ia+1)>MAX_BRUSH_CELLS)return null;
+    for(let i=ia;i<=ib;i++)for(let j=ja;j<=jb;j++){
+      if(!polygon||inPolygon(origin.x+(j+.5)*s,origin.y+(i+.5)*s,polygon))mark(j,i,true);
+      if(map.size>MAX_BRUSH_CELLS)return null;
+    }
+  }
+  const stamps=new Map();
+  const steps=Math.max(1,Math.ceil(Math.hypot(b.x-a.x,b.y-a.y)/(s/3)));
+  if(steps>MAX_BRUSH_CELLS)return null;
+  for(let k=0;k<=steps;k++){
+    const [j,i]=indices({x:a.x+(b.x-a.x)*k/steps,y:a.y+(b.y-a.y)*k/steps});
+    stamps.set(cellKey(j,i),[j,i]);
+  }
+  let changed=false;
+  for(const [key,[j,i]] of stamps){
+    if(map.has(key)!==open){mark(j,i,open);changed=true;}
+  }
+  // An untouched legacy polygon must not change merely because a brush was selected.
+  if(!changed)return holes;
+  if(map.size>MAX_BRUSH_CELLS)return null;
+  const rows=new Map();
+  for(const [j,i] of map.values()){
+    const row=rows.get(i)??[];row.push(j);rows.set(i,row);
+  }
+  const rects=[];let previous=new Map(),last=-Infinity;
+  for(const [i,row] of [...rows].sort(([a],[b])=>a-b)){
+    if(last+1!==i)previous=new Map();
+    const current=new Map();row.sort((a,b)=>a-b);
+    for(let k=0;k<row.length;k++){
+      const left=row[k];while(row[k+1]===row[k]+1)k++;
+      const right=row[k], key=left+":"+right;
+      const extending=previous.get(key);
+      if(extending){extending.height+=s;current.set(key,extending);}
+      else{
+        const rect={type:"rectangle",x:origin.x+left*s,y:origin.y+i*s,width:(right-left+1)*s,height:s,rotation:0,hole:true};
+        rects.push(rect);current.set(key,rect);
+      }
+    }
+    previous=current;last=i;
+  }
+  return rects.length<=MAX_HOLES?rects:null;
 }

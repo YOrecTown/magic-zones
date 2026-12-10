@@ -1,5 +1,6 @@
 import {sanitizeDraft,canSubmit,newestDraft,zoneAppearance,squareGrid,repositionRegion,suppressRegionPreview,TTL} from "./geometry.mjs";
 import {editOnMap,disposeEditor} from "./editor.mjs";
+import {registerTokenTerrain,tokenTerrainBehavior,applyTokenExclusions,TERRAIN_NAME} from "./token-terrain.mjs";
 
 const ID="magic-zones", LABEL="Рост растений";
 const grants=new Map();
@@ -40,7 +41,7 @@ async function commit(ctx,raw,target) {
   const [region]=await scene.createEmbeddedDocuments("Region",[{
     name,shapes,levels:[ctx.levelId],...zoneAppearance(CONST.REGION_VISIBILITY,visibleZones.map(r=>String(r.color))),
     restriction:{enabled:false},flags:{[ID]:{zone:{type:"active",preset:"plant-growth",levelId:ctx.levelId,visual:1}}},
-    behaviors:[{name:"Рост растений: ходьба ×4",type:"modifyMovementCost",system:{difficulties:{walk:4}}}]
+    behaviors:[{name:TERRAIN_NAME,type:"modifyMovementCost",system:{difficulties:{walk:4}}}]
   }]);
   if(!region)throw Error("Foundry не создала область.");
   if(!Array.from(region.behaviors??[]).some(b=>b.type==="modifyMovementCost")){
@@ -177,6 +178,37 @@ async function choosePlayer(target) {
   const u=users.find(p=>p.id===id);
   if(u?.active)await grantTo(u,target);
 }
+async function chooseExemptTokens(region) {
+  if(!game.user.isGM)return;
+  const scene=region.parent;
+  if(!scene)return;
+  const tokens=Array.from(scene.tokens??[]).sort((a,b)=>a.name.localeCompare(b.name,"ru"));
+  if(!tokens.length){warn("На сцене пока нет токенов.");return;}
+  const existing=new Set(tokenTerrainBehavior(region)?.system.exemptTokens??[]);
+  const form=document.createElement("div");form.className="mz-dialog";
+  const intro=document.createElement("p");
+  intro.textContent="Выбери токены, для которых эта зона не замедляет ходьбу. Остальная местность и другие зоны действуют как обычно.";
+  form.append(intro);
+  const list=document.createElement("div");list.style.maxHeight="290px";list.style.overflowY="auto";form.append(list);
+  for(const token of tokens){
+    const label=document.createElement("label"), box=document.createElement("input");
+    box.type="checkbox";box.name="exempt";box.value=token.id;
+    if(existing.has(token.id))box.setAttribute("checked","");
+    label.append(box,document.createTextNode(" "+token.name+(token.hidden?" (скрыт)":"")));
+    list.append(label);
+  }
+  const picked=await D().input({
+    window:{title:"Свободный ход: "+region.name},content:form.outerHTML,
+    ok:{label:"Сохранить",callback:(_e,button)=>new FormData(button.form).getAll("exempt")},rejectClose:false
+  });
+  if(!Array.isArray(picked))return;
+  const current=scene.regions.get(region.id);
+  if(state(current)?.type!=="active")throw Error("Зоны уже нет.");
+  const ids=picked.filter(id=>scene.tokens.has(id));
+  await applyTokenExclusions(current,ids);
+  info(ids.length?"Свободный ход в этой зоне: "+ids.length:"Зона снова замедляет все токены.");
+}
+
 async function removeZone(region) {
   if(await D().confirm({window:{title:"Снять «Рост растений»?"},content:"<p>Удалятся эта зона и её эффект движения.</p>",rejectClose:false}))
     await region.delete();
@@ -228,6 +260,7 @@ function manager(force=false){
       btn(r,"Изменить",()=>{panelClose();localSceneEdit(region)});
       btn(r,"Перенести",()=>{panelClose();localSceneEdit(region,{moving:true})});
       btn(r,"Передать правку",async()=>{panelClose();await choosePlayer(region)});
+      btn(r,"Кому можно пройти",async()=>{panelClose();await chooseExemptTokens(region)});
       btn(r,"Снять",async()=>{panelClose();await removeZone(region)});
     }
     if(s.type!=="draft")continue;
@@ -239,6 +272,7 @@ function manager(force=false){
   document.body.append(panel);
 }
 
+Hooks.once("init",registerTokenTerrain);
 Hooks.on("getSceneControlButtons",controls=>{
   const tokens=controls.tokens;
   if(!tokens?.tools)return;
