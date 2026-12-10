@@ -1,8 +1,9 @@
 import {sanitizeDraft,canSubmit,newestDraft,zoneAppearance,squareGrid,repositionRegion,suppressRegionPreview,TTL} from "./geometry.mjs";
 import {editOnMap,disposeEditor} from "./editor.mjs";
+import {PLANT_GROWTH,findPresets} from "./presets.mjs";
 import {registerTokenTerrain,tokenTerrainBehavior,applyTokenExclusions,TERRAIN_NAME} from "./token-terrain.mjs";
 
-const ID="magic-zones", LABEL="Рост растений";
+const ID="magic-zones", LABEL=PLANT_GROWTH.name;
 const grants=new Map();
 let editorGrant=null, waitingDraft=null, inviteTimer=null, inviteDismissed=null;
 const now=()=>Date.now();
@@ -40,7 +41,7 @@ async function commit(ctx,raw,target) {
   while(byName.has(name))name=LABEL+" "+i++;
   const [region]=await scene.createEmbeddedDocuments("Region",[{
     name,shapes,levels:[ctx.levelId],...zoneAppearance(CONST.REGION_VISIBILITY,visibleZones.map(r=>String(r.color))),
-    restriction:{enabled:false},flags:{[ID]:{zone:{type:"active",preset:"plant-growth",levelId:ctx.levelId,visual:1}}},
+    restriction:{enabled:false},flags:{[ID]:{zone:{type:"active",preset:PLANT_GROWTH.id,levelId:ctx.levelId,visual:1}}},
     behaviors:[{name:TERRAIN_NAME,type:"modifyMovementCost",system:{difficulties:{walk:4}}}]
   }]);
   if(!region)throw Error("Foundry не создала область.");
@@ -223,7 +224,7 @@ async function revoke(region){
   await region.delete();info("Размещение отозвано.");
 }
 
-function manager(force=false){
+function manager(force=false,view="active"){
   const ctx=context(); if(!ctx)return;
   if(document.querySelector(".mz-manager")){
     if(force!==true){if(!game.user.isGM)inviteDismissed=playerDraft()?.id;panelClose();return;}
@@ -238,7 +239,7 @@ function manager(force=false){
     const gm=game.users.get(state(assignment)?.gm)?.name;
     message.textContent=assignment?(gm??"Мастер")+" передал тебе «Рост растений». Выбери центр на карте, затем оставь свободные проходы.":"На этом уровне мастер пока не передал тебе размещение.";
     if(assignment&&state(assignment).editing)message.textContent=(gm??"Мастер")+" передал тебе правку уже размещённой зоны. Можно изменить её центр или проходы.";
-  }else message.textContent="Рост растений · 100 фт · ходьба ×4";
+  }else message.textContent=view==="create"?"Выбери заклинание, а затем кто будет размещать зону.":"Управляй зонами и черновиками на этом уровне сцены.";
   panel.append(header,message);
   function row(name){
     const div=document.createElement("div");div.className="mz-row";panel.append(div);
@@ -246,14 +247,37 @@ function manager(force=false){
   }
   function btn(r,name,action){const b=document.createElement("button");b.type="button";b.textContent=name;b.addEventListener("click",run(action));r.append(b);}
   const bar=row();
+  if(game.user.isGM&&view==="create"){
+    btn(bar,"К зонам на сцене",()=>manager(true));
+    btn(bar,"Закрыть",panelClose);
+    const search=document.createElement("input"), list=document.createElement("div");
+    search.type="search";search.placeholder="Название на русском или английском";
+    search.setAttribute("aria-label","Найти заклинание");
+    panel.append(search,list);
+    function fill(){
+      list.replaceChildren();
+      for(const preset of findPresets(search.value??"")){
+        const entry=document.createElement("div"), name=document.createElement("strong"), desc=document.createElement("p");
+        name.textContent=preset.name;
+        desc.textContent=preset.group+" · D&D "+preset.editions+" · "+preset.summary;
+        entry.className="mz-row";entry.append(name,desc);list.append(entry);
+        if(preset.id===PLANT_GROWTH.id){
+          btn(entry,"Разместить самому",()=>{panelClose();localSceneEdit()});
+          btn(entry,"Передать игроку",async()=>{panelClose();await choosePlayer()});
+        }
+      }
+      if(!list.children.length){const none=document.createElement("p");none.textContent="Нет готовых пресетов по этому запросу.";list.append(none);}
+    }
+    search.addEventListener("input",fill);fill();document.body.append(panel);return;
+  }
   if(assignment){
     btn(bar,state(assignment).editing?"Изменить зону":"Начать размещение",()=>startDraft(assignment));
     bar.lastChild.classList.add("mz-primary");
     if(waitingDraft===assignment.id){bar.lastChild.disabled=true;bar.lastChild.textContent="Отправлено мастеру";}
   }
   if(game.user.isGM){
-    btn(bar,"Разместить самому",()=>{panelClose();localSceneEdit()});
-    btn(bar,"Передать размещение",async()=>{panelClose();await choosePlayer()});
+    btn(bar,"Новая зона",()=>manager(true,"create"));
+    bar.lastChild.classList.add("mz-primary");
   }
   btn(bar,"Закрыть",()=>{if(assignment)inviteDismissed=assignment.id;panelClose();});
   for(const region of scenes()){
@@ -280,7 +304,7 @@ Hooks.once("init",registerTokenTerrain);
 Hooks.on("getSceneControlButtons",controls=>{
   const tokens=controls.tokens;
   if(!tokens?.tools)return;
-  tokens.tools.magicZones={name:"magicZones",title:"Магические зоны",icon:"fa-solid fa-seedling",
+  tokens.tools.magicZones={name:"magicZones",title:"Магические зоны",icon:"fa-solid fa-layer-group",
     order:Object.keys(tokens.tools).length,button:true,visible:true,onChange:run(()=>manager())};
 });
 Hooks.on("createRegion",(r,_opts,userId)=>{

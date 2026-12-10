@@ -8,6 +8,6 @@ const toolHook = hooks.get("getSceneControlButtons");
 assert.equal(typeof toolHook, "function", "Module registered the Foundry controls hook");
 const controls = {tokens: {tools: {select: {order: 0}}}};
 toolHook(controls);
-assert.equal(controls.tokens.tools.magicZones?.icon, "fa-solid fa-seedling");
+assert.equal(controls.tokens.tools.magicZones?.icon, "fa-solid fa-layer-group");
 assert.equal(typeof controls.tokens.tools.magicZones?.onChange, "function");
 console.log("Packed module loaded and registered the Magic Zones toolbar button.");
