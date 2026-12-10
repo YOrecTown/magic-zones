@@ -18,7 +18,7 @@ dist = root / "dist"
 dist.mkdir(exist_ok=True)
 manifest = manifest_path.read_bytes()
 (dist / "module.json").write_bytes(manifest)
-files = ["scripts/geometry.mjs", "scripts/editor.mjs", "scripts/token-terrain.mjs", "scripts/presets.mjs", "scripts/batch-presets.mjs", "scripts/manual-zones.mjs", "scripts/ground-spells.mjs", "scripts/zone-timing.mjs", *data["esmodules"], *data["styles"], "README.md"]
+files = ["scripts/spell-walls.mjs", "scripts/auras.mjs", "scripts/zone-senses.mjs", "scripts/geometry.mjs", "scripts/editor.mjs", "scripts/token-terrain.mjs", "scripts/presets.mjs", "scripts/batch-presets.mjs", "scripts/manual-zones.mjs", "scripts/ground-spells.mjs", "scripts/zone-timing.mjs", *data["esmodules"], *data["styles"], "README.md"]
 archive = dist / "magic-zones.zip"
 with zipfile.ZipFile(archive, "w", zipfile.ZIP_DEFLATED) as z:
     z.writestr("module.json", manifest)

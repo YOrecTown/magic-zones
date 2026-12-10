@@ -1,0 +1,80 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {sensesShape,senseAssets,sphereContainsToken,registerSenses,createSenses,cleanupSenses,expireSenses,SENSES_BEHAVIOR} from "../scripts/zone-senses.mjs";
+const ctx={metric:false,distancePixels:10,levelId:"floor",floor:0,bounds:{x:0,y:0,width:900,height:900}};
+const p={x:400,y:400};
+const C={EDGE_SENSE_TYPES:{NONE:0,NORMAL:20},WALL_MOVEMENT_TYPES:{NONE:0},DOCUMENT_OWNERSHIP_LEVELS:{OWNER:3},
+  REGION_VISIBILITY:{ALWAYS:2},REGION_EVENTS:{TOKEN_TURN_START:"tokenTurnStart",TOKEN_MOVE_IN:"tokenMoveIn",TOKEN_MOVE_WITHIN:"tokenMoveWithin",TOKEN_EXIT:"tokenExit"}};
+test("Fog slot scaling, Silence sound-only boundaries, native darkness source",()=>{
+  assert.equal(sensesShape(p,ctx,"fog-cloud",{tier:3}).radius,600);
+  assert.equal(sensesShape(p,ctx,"fog-cloud",{tier:10}),null);
+  const fog=senseAssets(sensesShape(p,ctx,"fog-cloud"),ctx,"f","fog-cloud",{},C);
+  assert.equal(fog.data.length,32);
+  assert.ok(fog.data.every(w=>w.sight===20&&w.move===0&&w.light===0&&w.sound===0&&w.flags["magic-zones"].senseOwner==="f"));
+  const silence=senseAssets(sensesShape(p,ctx,"silence"),ctx,"s","silence",{},C);
+  assert.ok(silence.data.every(w=>w.sight===0&&w.move===0&&w.sound===20));
+  assert.equal(senseAssets(sensesShape(p,ctx,"fog-cloud"),ctx,"f","fog-cloud",{obscure:false},C),null);
+  const dark=senseAssets(sensesShape(p,ctx,"darkness"),ctx,"d","darkness",{},C);
+  assert.equal(dark.type,"AmbientLight");
+  assert.deepEqual(dark.data[0].config,{negative:true,bright:15,dim:0,priority:1,attenuation:0});
+});
+test("sphere guards distinguish fully inside partial and cylinder false positives",()=>{
+  const r={includedInLevel:l=>l==="floor"};
+  const z={sphere:{x:400,y:400,z:0,radiusUnits:20,radiusPixels:200}};
+  const t={x:580,y:400,elevation:0,level:"floor",getSize:()=>({width:50,height:50}),depth:1,parent:{grid:{distance:5}}};
+  assert.equal(sphereContainsToken(t,r,z),true);
+  assert.equal(sphereContainsToken(t,r,z,{fully:true}),false);
+  assert.equal(sphereContainsToken({...t,elevation:18},r,z),false);
+  assert.equal(sphereContainsToken({...t,x:400},r,z,{fully:true}),true);
+});
+test("Stinking Cloud only starts turn, distinguishes editions and scoped cleanup",async()=>{
+  globalThis.CONST=C;
+  const gm={id:"gm",isGM:true};
+  const users=[gm];users.activeGM=gm;
+  const messages=[],removals=[];
+  globalThis.CONFIG={RegionBehavior:{dataModels:{}}};
+  globalThis.foundry={data:{regionBehaviors:{RegionBehaviorType:class{}}},
+    applications:{ux:{TextEditor:{enrichHTML:async x=>x}}}};
+  globalThis.ChatMessage={create:async x=>messages.push(x)};
+  const scene={id:"scene",regions:[],lights:[],walls:[],async createEmbeddedDocuments(type,docs){
+    return docs.map((d,i)=>{
+      const obj={...d,id:type+(i+1),parent:this,getFlag:(scope,key)=>d.flags?.[scope]?.[key],includedInLevel:()=>true};
+      this[({Region:"regions",AmbientLight:"lights",Wall:"walls"})[type]].push(obj);return obj;
+    });
+  },async deleteEmbeddedDocuments(type,ids){removals.push({type,ids});}};
+  globalThis.game={system:{id:"dnd5e"},user:gm,users,scenes:[scene],time:{worldTime:0}};
+  registerSenses();
+  const events=CONFIG.RegionBehavior.dataModels[SENSES_BEHAVIOR].events;
+  assert.equal(typeof events.tokenTurnStart,"function");
+  const r=await createSenses(scene,ctx,p,{preset:"stinking-cloud",edition:2014,dc:15});
+  assert.equal(messages.length,0);
+  const actor={testUserPermission:()=>false,system:{traits:{}}};
+  const t={id:"token",x:580,y:400,elevation:0,level:"floor",actor,getSize:()=>({width:50,height:50}),parent:{grid:{distance:5}}};
+  await events.tokenTurnStart.call({region:r},{data:{token:t}});
+  assert.equal(messages.length,0);
+  await events.tokenTurnStart.call({region:r},{data:{token:{...t,x:400}}});
+  assert.match(messages[0].content,/save con 15/);
+  assert.match(messages[0].content,/тратится действие/);
+  r.flags["magic-zones"].zone.edition=2024;
+  await events.tokenTurnStart.call({region:r},{data:{token:t}});
+  assert.match(messages[1].content,/нет действия и бонусного действия/);
+  const silence=await createSenses(scene,ctx,p,{preset:"silence",edition:2024,obscure:false});
+  assert.equal(messages.length,2);
+  await events.tokenMoveIn.call({region:silence},{data:{token:t}});
+  assert.equal(messages.length,2);
+  const inside={...t,x:400};
+  await events.tokenMoveWithin.call({region:silence},{data:{token:inside}});
+  assert.match(messages[2].content,/не выключает голосовую связь/);
+  await events.tokenMoveWithin.call({region:silence},{data:{token:inside}});
+  assert.equal(messages.length,3);
+  await events.tokenExit.call({region:silence},{data:{token:inside}});
+  await events.tokenMoveIn.call({region:silence},{data:{token:inside}});
+  assert.equal(messages.length,4);
+  scene.walls.push({id:"unrelated",getFlag:()=>null});
+  await cleanupSenses(r);
+  assert.equal(removals[0].ids.length,32);
+  assert.ok(!removals[0].ids.includes("unrelated"));
+  game.time.worldTime=60;
+  await expireSenses();
+  assert.deepEqual(removals.at(-1),{type:"Region",ids:[r.id]});
+});

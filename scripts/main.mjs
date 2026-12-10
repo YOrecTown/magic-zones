@@ -1,7 +1,10 @@
+import {isWallPreset,createSpellWall,cleanupSpellWall,expireSpellWalls} from "./spell-walls.mjs";
+import {AURAS,auraTip,makeAura,suggestedAuraDC,registerAuras,cleanupAura,expireAuras,auraBoundary,primeAuraSources,describeAura,trackAuraTarget,healAura} from "./auras.mjs";
+import {isSensePreset,sensesShape,createSenses,registerSenses,cleanupSenses,expireSenses} from "./zone-senses.mjs";
 import {sanitizeDraft,canSubmit,newestDraft,zoneAppearance,squareGrid,repositionRegion,suppressRegionPreview,TTL} from "./geometry.mjs";
 import {editOnMap,disposeEditor} from "./editor.mjs";
 import {PLANT_GROWTH,GREASE,findPresets,presetLabel} from "./presets.mjs";
-import {displayShapes,placeManualZone} from "./manual-zones.mjs";
+import {displayShapes,placeManualZone,validateCustomZone,saveCustomZone,customAnchor,CUSTOM_ZONE_PRESET} from "./manual-zones.mjs";
 import {registerSavingZone,createGrease,greaseShape,expireGrease,manualZoneTurn,renderZoneCard,clearZoneConditions,handleSpikeMovement} from "./ground-spells.mjs";
 import {registerTokenTerrain,tokenTerrainBehavior,applyTokenExclusions,TERRAIN_NAME} from "./token-terrain.mjs";
 
@@ -70,7 +73,7 @@ function localSceneEdit(target,{moving=false,catalog=false}={}) {
   } catch(e){restore();throw e;}
 }
 
-function panelClose(){document.querySelector(".mz-manager")?.remove();}
+function panelClose(){const p=document.querySelector(".mz-manager");p?.mzDispose?.();p?.remove();}
 function playerDraft() {
   const available=scenes().filter(r=>state(r)?.type==="draft"&&r.testUserPermission(game.user,owner()));
   const entry=newestDraft(available.map(r=>({region:r,...state(r)})),game.user.id,canvas.level?.id,now());
@@ -174,11 +177,76 @@ async function receive(region,changed,userId) {
 }
 
 const D=()=>foundry.applications.api.DialogV2;
+async function startCustom(region=null){
+  if(!game.user.isGM)return;
+  const ctx=context();if(!ctx)return;
+  const saved=state(region)?.custom, metric=ctx.metric, unit=metric?"м":"фт";
+  const node=document.createElement("div");node.className="mz-dialog";
+  const intro=document.createElement("p");intro.textContent="Настраиваемая зона без правил заклинаний. Можно включить только повышенную стоимость ходьбы.";
+  node.append(intro);
+  const label=(title,field)=>{
+    const l=document.createElement("label");l.textContent=title;l.append(field);node.append(l);return field;
+  };
+  const input=(key,title,type,value,required=false)=>{
+    const field=document.createElement("input");field.name=key;field.type=type;
+    if(type==="number")field.step="any";
+    if(value!=null)field.setAttribute("value",String(value));
+    if(required)field.setAttribute("required","");
+    return label(title,field);
+  };
+  const select=(key,title,values,current)=>{
+    const field=document.createElement("select");field.name=key;
+    for(const [k,v] of values){const o=document.createElement("option");o.value=k;o.textContent=v;
+      if(String(current)===k)o.setAttribute("selected","");field.append(o);}
+    return label(title,field);
+  };
+  input("name","Название","text",region?.name??"Своя зона",true).maxLength=80;
+  input("color","Цвет","color",region&&/^#[a-f0-9]{6}$/i.test(String(region.color))?String(region.color):"#218b38");
+  select("shape","Форма",[["circle","Круг"],["rectangle","Прямоугольник"],["line","Линия (полоса)"],["ring","Кольцо"],["cone","Конус"]],saved?.shape??"circle");
+  input("size","Радиус круга/кольца, длина конуса или ширина фигуры, "+unit,"number",saved?.size??(metric?3:10),true).min="0.01";
+  input("depth","Длина фигуры / толщина кольца ("+unit+") / раскрытие конуса (°), не нужно для круга","number",saved?.depth);
+  input("angle","Поворот, °","number",saved?.angle??0);
+  input("bottom","Нижняя высота, "+unit+" (пусто — без ограничения)","number",saved?.bottom);
+  input("top","Верхняя высота, "+unit+" (пусто — без ограничения)","number",saved?.top);
+  select("walk","Стоимость ходьбы",[["1","Обычная (без эффекта)"],["2","×2"],["3","×3"],["4","×4"]],saved?.walk??1);
+  if(region)input("relocate"," Выбрать другое место на карте","checkbox");
+  const opts=await D().input({
+    window:{title:region?"Редактировать свою зону":"Своя зона"},content:node.outerHTML,modal:true,rejectClose:false,
+    ok:{label:region?"Продолжить":"Выбрать место",callback:(_event,button)=>{
+      const f=button.form.elements, optional=x=>x?.value===""?null:x?.valueAsNumber??null;
+      return {name:f.name.value,color:f.color.value,shape:f.shape.value,size:f.size.valueAsNumber,depth:optional(f.depth),
+        angle:optional(f.angle)??0,bottom:optional(f.bottom),top:optional(f.top),walk:Number(f.walk.value),relocate:!!f.relocate?.checked};
+    }}
+  });
+  const returnView=region?"active":"create";
+  if(!opts){manager(true,returnView);return;}
+  if(canvas.scene?.id!==ctx.sceneId||canvas.level?.id!==ctx.levelId)return;
+  const scene=game.scenes.get(ctx.sceneId), center=saved?.center??null;
+  if(!validateCustomZone(ctx,opts,{x:ctx.bounds.x,y:ctx.bounds.y})){
+    warn("Проверь имя и размеры: для кольца толщина меньше радиуса, для конуса угол меньше 180°, нижняя высота не выше верхней.");
+    manager(true,returnView);return;
+  }
+  const save=async at=>{
+    if(!at)throw Error("Не удалось определить точку размещения.");
+    const result=await saveCustomZone(scene,ctx,opts,at,region?.id??null);
+    info("Своя зона сохранена: "+result.name);
+    manager(true,returnView);
+  };
+  if(region&&center&&!opts.relocate){await save(center);return;}
+  const restore=suppressRegionPreview(region?.object);
+  try{
+    editOnMap(ctx,null,{title:opts.name,shapeAt:p=>displayShapes(ctx,opts,p),onClose:restore,
+      onCancel:()=>manager(true,returnView),onSave:shapes=>save(customAnchor(shapes,opts.shape))});
+  }catch(e){restore();throw e;}
+}
 async function startManual(preset){
   if(!game.user.isGM)return;
   const ctx=context();if(!ctx)return;
   const node=document.createElement("div");node.className="mz-dialog";
-  const tip=document.createElement("p");tip.textContent="Только разметка карты. Урон, видимость и прочие правила ведёт мастер. "+preset.summary;node.append(tip);
+  const spellWall=isWallPreset(preset.id),fire=preset.id.startsWith("wall-of-fire"),caster=canvas.tokens?.controlled?.[0]?.document;
+  const tip=document.createElement("p");
+  tip.textContent=spellWall?(fire?"Сл Ловкости при появлении; вход, горячую сторону и конец хода пока ведёт ГМ.":"Сложная местность внутри стены. Снаряды, огонь и замерзание ведёт ГМ."):
+    "Только разметка области. "+preset.summary;node.append(tip);
   const label=(title,field)=>{
     const l=document.createElement("label");l.textContent=title;l.append(field);node.append(l);return field;
   };
@@ -196,15 +264,30 @@ async function startManual(preset){
   const unit=ctx.metric?"м":"фт", convert=ft=>Number.isFinite(ft)?(ctx.metric?Math.round(ft*0.3*100)/100:ft):undefined;
   const editions=(preset.editions.match(/2014|2024/g)??[]).filter((year,i,all)=>all.indexOf(year)===i);
   if(editions.length>1)dropdown("edition","Редакция",editions.map(y=>[y,y]),"2024");
-  dropdown("shape","Форма",[["circle","Круг"],["rectangle","Прямоугольник"],["line","Линия (полоса)"],["ring","Кольцо"],["cone","Конус"]],preset.shape);
+  if(!spellWall)dropdown("shape","Форма",[["circle","Круг"],["rectangle","Прямоугольник"],["line","Линия (полоса)"],["ring","Кольцо"],["cone","Конус"]],preset.shape);
   number("size","Радиус круга/кольца, длина конуса или ширина фигуры, "+unit,convert(preset.feet),0.01);
   number("depth",preset.shape==="cone"?"Угол раскрытия конуса, ° (пусто — стандарт D&D)":"Длина фигуры или толщина кольца, "+unit,preset.shape==="cone"?preset.depthFeet:convert(preset.depthFeet??(preset.shape==="rectangle"?preset.feet:undefined)),0.01);
   number("angle","Поворот фигуры, ° (0 — вправо для конуса)",0);
+  if(spellWall){
+    const floor=Number.isFinite(canvas.level.elevation?.bottom)?canvas.level.elevation.bottom:0;
+    number("floor","Высота основания, "+unit,floor);
+    number("height","Высота стены, "+unit,convert(fire||preset.shape==="ring"?20:10),0.01);
+    if(fire){
+      const actor=canvas.tokens?.controlled?.[0]?.document?.actor;
+      number("dc","Сл Ловкости (пусто — без карточки)",actor?suggestedAuraDC(actor,actor.spellcastingAbility):null,1);
+      number("tier","Ячейка заклинания",4,4);
+      const check=document.createElement("input");check.name="obscure";check.type="checkbox";
+      check.setAttribute("checked","");
+      label("Закрыть обзор через стену на всём уровне (2D)",check);
+    }
+  }
   const result=await D().input({
     window:{title:presetLabel(preset)},content:node.outerHTML,modal:true,rejectClose:false,
     ok:{label:"Выбрать место",callback:(_event,button)=>{
-      const f=button.form.elements;return {shape:f.shape.value,size:f.size.valueAsNumber,depth:f.depth.valueAsNumber,
-        angle:f.angle.valueAsNumber||0,edition:Number(f.edition?.value??editions[0])||null};
+      const f=button.form.elements;return {shape:f.shape?.value??preset.shape,size:f.size.valueAsNumber,depth:f.depth.valueAsNumber,
+                angle:f.angle.valueAsNumber||0,edition:Number(f.edition?.value??editions[0])||null,
+        floor:f.floor?.valueAsNumber,height:f.height?.valueAsNumber,dc:Number.isFinite(f.dc?.valueAsNumber)?f.dc.valueAsNumber:null,
+        tier:f.tier?.valueAsNumber,obscure:f.obscure?.checked??false,casterId:caster?.id??null};
     }}
   });
   if(!result)return;
@@ -215,11 +298,83 @@ async function startManual(preset){
   editOnMap(ctx,null,{title:presetLabel(preset),shapeAt:p=>displayShapes(ctx,result,p),
     onCancel:()=>manager(true,"create"),
     onSave:async shapes=>{
-      const region=await placeManualZone(game.scenes.get(ctx.sceneId),ctx,preset,result.edition,shapes);
-      info("Шаблон размещён: "+region.name+". Эффекты ведёт мастер.");manager(true,"create");
+      const scene=game.scenes.get(ctx.sceneId);
+      const region=spellWall?await createSpellWall(scene,{...ctx,floor:result.floor},preset,result,shapes):
+        await placeManualZone(scene,ctx,preset,result.edition,shapes);
+      info((spellWall?"Стена размещена: ":"Шаблон размещён: ")+region.name);manager(true,"create");
     }
   });
 }
+async function startAura(preset){
+  const ctx=context(),selected=canvas.tokens?.controlled??[];
+  if(!ctx||!game.user.isGM)return;
+  if(selected.length!==1||!selected[0].document?.actor){warn("Выдели ровно один токен заклинателя на сцене и нажми «Привязать» снова.");manager(true,"create");return;}
+  const token=selected[0].document,a=AURAS[preset.id],allowed=preset.editions.match(/2014|2024/g)??[];
+  const edition=allowed.includes("2024")?2024:2014;
+  const source=document.createElement("p");source.textContent=token.name+" — "+auraTip(preset.id,edition);
+  const defDc=suggestedAuraDC(token.actor,token.actor.spellcastingAbility);
+  const protection=document.createElement("select");protection.name="immuneIds";protection.multiple=true;protection.size=4;
+  if(preset.id==="spirit-guardians"||a.resist){
+    for(const t of canvas.scene.tokens){
+      if(t.id===token.id)continue;
+      const option=document.createElement("option");option.value=t.id;option.textContent=t.name;
+      protection.append(option);
+    }
+  }
+  const abilityLabels={int:"Интеллект",wis:"Мудрость",cha:"Харизма"};
+  const abilityOptions=Object.entries(abilityLabels).flatMap(([id,label])=>{
+    const dc=suggestedAuraDC(token.actor,id);
+    return dc?[('<option value="'+dc+'">'+label+' → '+dc+'</option>')]:[];
+  }).join("");
+  const input=await D().input({
+    window:{title:presetLabel(preset)},modal:true,rejectClose:false,
+    content:'<div class="mz-dialog">'+source.outerHTML+
+      '<label>Редакция <select name="edition">'+allowed.map(y=>'<option value="'+y+'" '+(Number(y)===edition?"selected":"")+'>'+y+'</option>').join("")+'</select></label>'+
+      (a.save?'<label>Сл спасброска <input name="dc" type="number" min="1" max="40" required value="'+(defDc??"")+'"></label>'+
+        (abilityOptions?'<label>Или подставить Сл от характеристики <select name="dcFrom"><option value="">Использовать Сл из поля выше</option>'+abilityOptions+'</select></label>':'')+
+        '<label>Ячейка <input name="slot" type="number" min="'+a.slot+'" max="9" value="'+a.slot+'" required></label>':'')+
+      (preset.id==="spirit-guardians"?'<label>Тип урона <select name="damage"><option value="radiant">Излучение</option><option value="necrotic">Некротика</option></select></label>'+
+        '<label>Кого не затрагивает (можно выбрать несколько с Ctrl)'+protection.outerHTML+'</label>':'')+
+      (a.resist?'<label>Кому выдавать сопротивление (заклинатель включён; несколько с Ctrl)'+protection.outerHTML+'</label>':'')+'<p>Если заклинание уже наложено из листа, его концентрация привяжется автоматически при совпадении. Иначе при потере концентрации нажми «Снять».</p></div>',
+    ok:{label:"Привязать к токену",callback:(_event,button)=>{
+      const f=button.form.elements;return {edition:Number(f.edition.value),dc:Number(f.dcFrom?.value)||f.dc?.valueAsNumber,
+                slot:f.slot?.valueAsNumber,damage:f.damage?.value,
+        immuneIds:a.resist?[]:Array.from(f.immuneIds?.selectedOptions??[],x=>x.value),
+        benefitIds:a.resist?Array.from(f.immuneIds?.selectedOptions??[],x=>x.value):[]};
+    }}
+  });
+  if(!input||canvas.scene.id!==ctx.sceneId){manager(true,"create");return;}
+  const r=await makeAura(canvas.scene,ctx,token,preset,input);
+  info(r.name+(state(r).concentrationId?": привязана к концентрации.":": концентрацию ведёт мастер."));
+  manager(true);
+}
+async function startSense(preset){
+  const ctx=context();if(!ctx||!game.user.isGM)return;
+  const floor=Number.isFinite(canvas.level.elevation?.bottom)?canvas.level.elevation.bottom:0;
+  const cloud=preset.id==="stinking-cloud",fog=preset.id==="fog-cloud";
+  const chosen=canvas.tokens?.controlled?.[0]?.document;
+  const dc=chosen?.actor?suggestedAuraDC(chosen.actor,chosen.actor.spellcastingAbility):null;
+  const body='<div class="mz-dialog"><label>Редакция <select name="edition"><option>2024</option><option>2014</option></select></label>'+
+    '<label>Высота центра зоны <input name="floor" type="number" step="any" value="'+floor+'" required></label>'+
+    (cloud?'<label>Сл Телосложения <input name="dc" type="number" min="1" max="40" required value="'+(dc??"")+'"></label>':'')+
+    (fog?'<label>Ячейка <input name="tier" type="number" min="1" max="9" value="1" required></label>':'')+
+    (preset.id!=="darkness"?'<label><input name="obscure" type="checkbox" checked> Граница: '+(preset.id==="silence"?"блокировать звук сцены":"блокировать обзор через контур в 2D")+'</label>':'')+
+    '<p>'+(preset.id==="darkness"?"Появится источник магической тьмы. Взаимодействия с другими заклинаниями проверяет ГМ.":
+      preset.id==="silence"?"Граница не выключает микрофоны; запрет словесных компонентов ведётся по правилу.":
+      "Граница не прячет существ друг от друга внутри: это ограничение приближения средствами Foundry.")+'</p></div>';
+  const o=await D().input({window:{title:presetLabel(preset)},content:body,modal:true,rejectClose:false,
+    ok:{label:"Выбрать место",callback:(_e,button)=>{
+      const f=button.form.elements;return {preset:preset.id,edition:Number(f.edition.value),floor:f.floor.valueAsNumber,dc:f.dc?.valueAsNumber??null,
+        tier:f.tier?.valueAsNumber??1,obscure:f.obscure?.checked??true,casterId:chosen?.id??null};
+    }}});
+  if(!o||canvas.scene.id!==ctx.sceneId||!Number.isFinite(o.floor)){manager(true,"create");return;}
+  ctx.floor=o.floor;
+  editOnMap(ctx,null,{title:presetLabel(preset),shapeAt:p=>sensesShape(p,ctx,preset.id,o),
+    onCancel:()=>manager(true,"create"),onSave:async ([point])=>{
+      const r=await createSenses(canvas.scene,ctx,point,o);info("Сохранено: "+r.name);manager(true,"create");}});
+}
+const enhancedPreset=p=>!!AURAS[p.id]||isSensePreset(p.id)||isWallPreset(p.id);
+const manualOnly=p=>p.automation==="manual"&&!enhancedPreset(p);
 async function startGround(preset){
   if(!game.user.isGM||game.system?.id!=="dnd5e")return;
   const ctx=context();if(!ctx)return;
@@ -327,6 +482,10 @@ export function clampZonePanel(pos,width,height,vw,vh){
   const limit=(v,edge)=>Math.max(8,Math.min(v,Math.max(8,edge-8)));
   return {x:limit(pos.x,vw-width),y:limit(pos.y,vh-height)};
 }
+export function clampZonePanelSize(size,vw,vh){
+  const limit=(value,min,edge)=>Number.isFinite(value)?Math.min(Math.max(min,value),Math.max(1,edge-16)):null;
+  return {width:limit(size?.width,280,vw),height:limit(size?.height,190,vh)};
+}
 function mountManager(panel,handle){
   document.body.append(panel);
   if(!panel.style||!panel.getBoundingClientRect)return;
@@ -339,13 +498,31 @@ function mountManager(panel,handle){
   }
   function position(x,y){
     const box=panel.getBoundingClientRect();
-    managerPosition=clampZonePanel({x,y},box.width,box.height,innerWidth,innerHeight);
+    managerPosition={...managerPosition,...clampZonePanel({x,y},box.width,box.height,innerWidth,innerHeight)};
     panel.style.left=managerPosition.x+"px";panel.style.top=managerPosition.y+"px";
   }
   function save(){try{globalThis.localStorage?.setItem(key,JSON.stringify(managerPosition));}catch{}}
-  panel.mzDock=side=>{position(side==="left"?80:innerWidth-panel.getBoundingClientRect().width-8,72);save();};
-  const box=panel.getBoundingClientRect();
-  position(managerPosition?.x??box.left,managerPosition?.y??box.top);
+  function fit(){
+    const size=clampZonePanelSize(managerPosition,innerWidth,innerHeight);
+    if(size.width!==null)panel.style.width=size.width+"px";
+    if(size.height!==null)panel.style.height=size.height+"px";
+    const box=panel.getBoundingClientRect();
+    position(managerPosition?.x??box.left,managerPosition?.y??box.top);
+  }
+  fit();
+  const observer=typeof ResizeObserver==="function"?new ResizeObserver(()=>{
+    if(!panel.isConnected)return;
+    const box=panel.getBoundingClientRect();
+    const width=panel.style.width?Math.round(box.width):null;
+    const height=panel.style.height?Math.round(box.height):null;
+    if(width===managerPosition.width&&height===managerPosition.height)return;
+    managerPosition={...managerPosition,width,height};
+    position(managerPosition.x,managerPosition.y);save();
+  }):null;
+  observer?.observe(panel);
+  const scope=new AbortController();
+  globalThis.addEventListener?.("resize",fit,{signal:scope.signal});
+  panel.mzDispose=()=>{scope.abort();observer?.disconnect();};
   let drag=null;
   handle.addEventListener("pointerdown",e=>{
     if(e.button!==0)return;
@@ -382,9 +559,8 @@ function manager(force=false,view="active"){
   }
   function btn(r,name,action){const b=document.createElement("button");b.type="button";b.textContent=name;b.addEventListener("click",run(action));r.append(b);}
   const bar=row();
-  btn(bar,"Слева",()=>panel.mzDock?.("left"));
-  btn(bar,"Справа",()=>panel.mzDock?.("right"));
   if(game.user.isGM&&view==="create"){
+    btn(bar,"Своя зона",async()=>{panelClose();await startCustom();});
     btn(bar,"К зонам на сцене",()=>manager(true));
     btn(bar,"Закрыть",panelClose);
     const search=document.createElement("input"), list=document.createElement("div"), filters=document.createElement("div");
@@ -408,21 +584,23 @@ function manager(force=false,view="active"){
     function fill(){
       list.replaceChildren();
       const items=findPresets(catalogView.query).filter(p=>
-        (!(p.id===GREASE.id||p.ground)||game.system?.id==="dnd5e")&&
+        (!(p.id===GREASE.id||p.ground||enhancedPreset(p))||game.system?.id==="dnd5e")&&
         (!catalogView.group||p.group===catalogView.group)&&(!catalogView.edition||p.editions.includes(catalogView.edition))&&
-        (!catalogView.mode||(catalogView.mode==="manual")===(p.automation==="manual")))
-        .sort((a,b)=>Number(a.automation==="manual")-Number(b.automation==="manual")||a.name.localeCompare(b.name,"ru"));
+        (!catalogView.mode||(catalogView.mode==="manual")===manualOnly(p)))
+        .sort((a,b)=>Number(manualOnly(a))-Number(manualOnly(b))||a.name.localeCompare(b.name,"ru"));
       count.textContent="Показано: "+items.length+" из "+catalogue.length;
       for(const preset of items){
         const entry=document.createElement("div"), name=document.createElement("strong"), desc=document.createElement("p");
         name.textContent=presetLabel(preset);
-        desc.textContent=(preset.automation==="manual"?"Только шаблон":"С механикой")+" · "+preset.group+" · D&D "+preset.editions+" · "+preset.summary;
+        desc.textContent=(manualOnly(preset)?"Только шаблон":AURAS[preset.id]?"Аура на токене":"С механикой")+" · "+preset.group+" · D&D "+preset.editions+" · "+(AURAS[preset.id]?auraTip(preset.id,preset.editions.includes("2024")?2024:2014):preset.summary);
         entry.className="mz-row";entry.append(name,desc);list.append(entry);
         const choose=fn=>async()=>{catalogView.scroll=list.scrollTop??0;panelClose();await fn();};
         if(preset.id===PLANT_GROWTH.id){
           btn(entry,"Разместить самому",choose(()=>localSceneEdit(null,{catalog:true})));
           btn(entry,"Передать игроку",choose(choosePlayer));
         }else if(preset.id===GREASE.id||preset.ground)btn(entry,"Разместить",choose(()=>startGround(preset)));
+        else if(AURAS[preset.id])btn(entry,"Привязать",choose(()=>startAura(preset)));
+        else if(isSensePreset(preset.id))btn(entry,"Разместить",choose(()=>startSense(preset)));
         else if(preset.automation==="manual")btn(entry,"Разместить",choose(()=>startManual(preset)));
       }
       if(!list.children.length){const none=document.createElement("p");none.textContent="Нет готовых пресетов по этому запросу.";list.append(none);}
@@ -438,11 +616,12 @@ function manager(force=false,view="active"){
   if(game.user.isGM){
     btn(bar,"Новая зона",()=>manager(true,"create"));
     bar.lastChild.classList.add("mz-primary");
+    btn(bar,"Своя зона",async()=>{panelClose();await startCustom();});
   }
   btn(bar,"Закрыть",()=>{if(assignment)inviteDismissed=assignment.id;panelClose();});
   for(const region of scenes()){
     const s=state(region);
-    if(s?.levelId!==ctx.levelId)continue;
+    if(s?.aura?!region.levels?.has?.(ctx.levelId):s?.levelId!==ctx.levelId)continue;
     if(s.type==="active"&&game.user.isGM){
       const r=row(region.name); const swatch=document.createElement("i"); swatch.className="mz-swatch";swatch.style.backgroundColor=String(region.color);r.prepend(swatch);
       if(!s.automation&&["web","grease","create-bonfire"].includes(s.preset)){
@@ -454,6 +633,18 @@ function manager(force=false,view="active"){
           for(const token of selected)if(await manualZoneTurn(region,token.document,start?"start":"end"))sent++;
           if(!sent)warn("Выбранные токены не попадают в действующую зону на этой высоте.");
           else info("Спасбросков в чате: "+sent);
+        });
+      }
+      if(s.preset===CUSTOM_ZONE_PRESET){
+        btn(r,"Редактировать",async()=>{panelClose();await startCustom(region);});
+        btn(r,"Снять",async()=>{panelClose();await removeZone(region);});continue;
+      }
+      if(s.aura){
+        btn(r,"Кто в ауре",()=>describeAura(region));
+        if(s.preset==="aura-of-vitality")btn(r,"Лечить выбранного · 2к6",async()=>{
+          const selection=canvas.tokens?.controlled??[];
+          if(selection.length!==1){warn("Выдели одну цель в ауре.");return;}
+          await healAura(region,selection[0].document);
         });
       }
       if((s.preset&&s.preset!==PLANT_GROWTH.id)||s.automation==="manual"){btn(r,"Снять",async()=>{panelClose();await removeZone(region)});continue;}
@@ -472,12 +663,16 @@ function manager(force=false,view="active"){
   mountManager(panel,header);
 }
 
-Hooks.once("init",()=>{registerTokenTerrain();registerSavingZone();});
-Hooks.once("ready",run(expireGrease));
-Hooks.on("updateWorldTime",run(expireGrease));
-Hooks.on("moveToken",run(handleSpikeMovement));
+Hooks.once("init",()=>{registerTokenTerrain();registerSavingZone();registerAuras();registerSenses();});
+Hooks.once("ready",run(async()=>{await Promise.all([expireGrease(),expireSenses(),expireAuras(),expireSpellWalls()]);await primeAuraSources();}));
+Hooks.on("updateWorldTime",run(()=>Promise.all([expireGrease(),expireSenses(),expireAuras(),expireSpellWalls()])));
+Hooks.on("moveToken",run(async(t,m)=>{trackAuraTarget(t);await handleSpikeMovement(t,m);}));
 Hooks.on("renderChatMessageHTML",renderZoneCard);
-Hooks.on("deleteRegion",run(clearZoneConditions));
+Hooks.on("deleteRegion",run(r=>Promise.all([clearZoneConditions(r),cleanupAura(r),cleanupSenses(r),cleanupSpellWall(r)])));
+Hooks.on("updateRegion",run(auraBoundary));
+Hooks.on("deleteActiveEffect",run(e=>Promise.all([expireAuras(e),expireSenses(),expireSpellWalls()])));
+Hooks.on("updateActiveEffect",run(()=>Promise.all([expireAuras(),expireSenses(),expireSpellWalls()])));
+Hooks.on("deleteToken",run(()=>Promise.all([expireAuras(),expireSenses(),expireSpellWalls()])));
 Hooks.on("getSceneControlButtons",controls=>{
   const tokens=controls.tokens;
   if(!tokens?.tools)return;

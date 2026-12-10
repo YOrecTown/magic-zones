@@ -14,6 +14,7 @@
 .mz-manager{max-height:min(65vh,560px);overflow:auto}.mz-preset-list{max-height:min(43vh,375px);overflow:auto}.mz-preset-list .mz-row{border-top:1px solid #87988755;padding-top:7px}.mz-preset-list p{flex:1 1 270px;margin:0}
 
 .mz-panel.mz-manager{top:72px;bottom:auto;left:80px;transform:none;width:min(460px,calc(100vw - 16px));max-height:calc(100dvh - 16px);box-sizing:border-box;overflow:auto}
+.mz-panel.mz-manager{resize:both;min-width:min(280px,calc(100vw - 16px));min-height:min(190px,calc(100dvh - 16px));max-width:calc(100vw - 16px)}
 .mz-manager-handle{cursor:grab;touch-action:none;user-select:none;position:sticky;top:0;background:#1a2222;padding:7px 8px;z-index:1;border-radius:4px}
 .mz-manager-handle:active{cursor:grabbing}
 .mz-manager-handle::before{content:"⠿";pointer-events:none;margin-right:.55em;color:#9eb397}

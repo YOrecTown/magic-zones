@@ -54,7 +54,7 @@ const receivers=(region,token)=>{
   return Array.from(new Set([...gm,...Array.from(game.users)
     .filter(u=>token.actor.testUserPermission?.(u,CONST.DOCUMENT_OWNERSHIP_LEVELS.OWNER)).map(u=>u.id)]));
 };
-async function card(region,token,text,action){
+export async function postZoneCard(region,token,text,action){
   const whisper=receivers(region,token);
   if(!whisper.length)return false;
   await ChatMessage.create({content:"<p><b>"+escape(region.name)+"</b> — "+escape(token.name)+"</p>"+text,
@@ -103,7 +103,7 @@ export async function requestGreaseSave(region,token,event,{manual=false,combat=
     z.preset==="entangle"?("Провал: Опутан. Освобождение действием: "+(z.edition===2024?"Сила (Атлетика)":"проверка Силы")+" против Сл "+z.dc+"."):
     z.preset==="web"?("Провал: Опутан. Освобождение действием: "+(z.edition===2024?"Сила (Атлетика)":"проверка Силы")+" против Сл "+z.dc+"."):
     "Провал: Сбит с ног.";
-  return card(region,token,"<p>"+eventReasons[event]+". Выбери свой токен и нажми "+saveLink+". "+reminder+"</p>",action);
+  return postZoneCard(region,token,"<p>"+eventReasons[event]+". Выбери свой токен и нажми "+saveLink+". "+reminder+"</p>",action);
 }
 
 export function spikeDistance(region,token,movement) {
@@ -145,7 +145,7 @@ export async function handleSpikeMovement(token,movement){
     remember(moveSeen,key);
     const step=z.step===1.5||(!z.step&&/^(m|м)$/iu.test(region.parent?.grid?.units))?1.5:5;
     const count=spikeSteps(region.uuid,token.id,distance,step);
-    if(count>0)await card(region,token,"<p>Пройдено в шипах: "+Math.round(distance*100)/100+
+    if(count>0)await postZoneCard(region,token,"<p>Пройдено в шипах: "+Math.round(distance*100)/100+
       " "+(step===5?"фт":"м")+"; за полные отрезки с учётом остатка: "+(count*2)+"к4 колющего. Спасброска нет.</p>",
       {kind:"damage",dice:Math.min(count*2,200),die:4,damageType:"piercing",fail:false});
   }
@@ -168,7 +168,7 @@ export async function clearZoneConditions(region){
   for(const actor of game.actors??[])if(actor.uuid)actors.set(actor.uuid,actor);
   for(const actor of actors.values())for(const effect of zoneEffects(actor,region))await effect.delete();
 }
-export async function resolveZoneCard(message,skip=false) {
+export async function resolveZoneCard(message,skip=false,half=false) {
   if(!game.user?.isGM||game.system?.id!=="dnd5e"||!message.author?.isGM||
       message.getFlag(ID,"resolved")||actionsInFlight.has(message.id))return false;
   const f=message.getFlag(ID,"resultCard");
@@ -186,6 +186,12 @@ export async function resolveZoneCard(message,skip=false) {
       const roll=await new Roll(f.dice+"d"+f.die).evaluate();
       await actor.applyDamage([{value:roll.total,type:f.damageType}]);
       summary="Урон передан в систему D&D 5e: "+roll.total+" ("+roll.formula+").";
+    }else if((f.kind==="auraDamage"&&Number.isInteger(f.dice)&&f.dice>=3&&f.dice<=10&&["radiant","necrotic","force"].includes(f.damageType)||f.kind==="wallFireDamage"&&Number.isInteger(f.dice)&&f.dice>=5&&f.dice<=10&&f.damageType==="fire")){
+      if(typeof actor.applyDamage!=="function"||!actor.system?.attributes?.hp)throw Error("D&D 5e не может применить урон к этому актёру.");
+      const roll=await new Roll(f.dice+"d8").evaluate();
+      const total=half?Math.floor(roll.total/2):roll.total;
+      await actor.applyDamage([{value:total,type:f.damageType}]);
+      summary=(half?"Успех, половина: ":"Провал, полный урон: ")+total+" ("+roll.formula+").";
     }else if(f.kind==="condition"&&["restrained","prone"].includes(f.status)){
       if(actor.system?.traits?.ci?.value?.has?.(f.status)){summary="Иммунитет к состоянию.";}
       else if(f.status==="prone"){
@@ -212,11 +218,11 @@ export function renderZoneCard(message,html){
   if(!f||!root)return;
   const label=document.createElement("p"), done=message.getFlag(ID,"resolved");
   if(done){label.textContent=done;root.append(label);return;}
-  for(const [text,skip] of [[f.fail?"Провал: применить":"Применить урон",false],["Пропустить",true]]){
+  for(const [text,skip,half] of [[f.fail?"Провал: применить":"Применить урон",false,false],...(["auraDamage","wallFireDamage"].includes(f.kind)?[["Успех: половина",false,true]]:[]),["Пропустить",true,false]]){
     const button=document.createElement("button");button.type="button";button.textContent=text;
     button.addEventListener("click",async()=>{
       button.disabled=true;
-      try{await resolveZoneCard(message,skip);}
+      try{await resolveZoneCard(message,skip,half);}
       catch(error){ui.notifications.warn(error.message);}
       finally{button.disabled=false;}
     });

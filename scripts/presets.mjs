@@ -16,8 +16,14 @@ const tested=[PLANT_GROWTH,GREASE,ENTANGLE,WEB,SPIKE_GROWTH,BONFIRE];
 export const AVAILABLE_PRESETS=Object.freeze([...tested,...BATCH_PRESETS.filter(p=>!tested.some(q=>q.id===p.id))]);
 
 export function findPresets(query="") {
-  const filter=query.trim().toLocaleLowerCase("ru");
-  return AVAILABLE_PRESETS.filter(p=>[p.name,p.english,p.group,p.source??""].some(text=>text.toLocaleLowerCase("ru").includes(filter)));
+  const normalize=s=>s.toLocaleLowerCase("ru").replaceAll("ё","е").trim();
+  const parts=normalize(query).split(/\s+/).filter(Boolean);
+  return AVAILABLE_PRESETS.filter(p=>{
+    const alias=p.id.startsWith("wall-of-fire")?"стена огня огненная стена":
+      p.id.startsWith("wall-of-water")?"стена воды водяная стена":"";
+    const text=normalize([p.name,p.english,p.group,p.source??"",alias].join(" "));
+    return parts.every(word=>text.includes(word));
+  });
 }
 
 export const presetLabel=p=>p.english?p.name+" ("+p.english+")":p.name;
