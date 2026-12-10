@@ -20,3 +20,13 @@ test("manual templates never create rule behaviors and remain removable",async()
   assert.equal(r.flags["magic-zones"].zone.automation,"manual");
   assert.equal(r.flags["magic-zones"].zone.edition,2024);
 });
+
+test("a D&D cone starts at the clicked apex and reaches its length with matching far width",()=>{
+  const context={distancePixels:10,bounds:{x:0,y:0,width:500,height:500}};
+  const [cone]=displayShapes(context,{shape:"cone",size:15,angle:0},{x:50,y:100});
+  assert.equal(cone.type,"polygon");
+  assert.deepEqual(cone.points.map(Math.round),[50,100,200,175,200,25]);
+  const [rotated]=displayShapes(context,{shape:"cone",size:15,angle:90},{x:50,y:100});
+  assert.deepEqual(rotated.points.map(Math.round),[50,100,-25,250,125,250]);
+  assert.deepEqual(displayShapes(context,{shape:"cone",size:15,depth:180},{x:50,y:100}),[]);
+});

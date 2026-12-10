@@ -8,6 +8,8 @@
 
 const BOTH="2014 / 2024", NEW="2024", OLD="2014";
 const X="2014 • Xanathar", T="2014 • Tasha", F="2014 • Fizban";
+const W="2014 • Explorer's Guide to Wildemount", H="2024 • Heroes of Faerûn";
+const instant="Область каста";
 const terrain="Местность", obscure="Видимость и звук", wall="Стены и барьеры",
   danger="Урон и контроль", aura="Ауры", ward="Охрана и иллюзии";
 function manual(id,name,english,group,editions,shape,feet,depthFeet,summary) {
@@ -18,6 +20,8 @@ const C=(id,n,e,g,s,f,m)=>manual(id,n,e,g,s,"circle",f,null,m);
 const R=(id,n,e,g,s,f,d,m)=>manual(id,n,e,g,s,"rectangle",f,d,m);
 const L=(id,n,e,g,s,w,l,m)=>manual(id,n,e,g,s,"line",w,l,m);
 const O=(id,n,e,g,s,r,w,m)=>manual(id,n,e,g,s,"ring",r,w,m);
+
+const K=(id,n,e,g,s,f,m)=>manual(id,n,e,g,s,"cone",f,null,m);
 
 export const BATCH_PRESETS=Object.freeze([
   C("fog-cloud","Туманное облако","Fog Cloud",obscure,BOTH,20,"Радиус базового каста; густой туман и ветер ведёт ГМ."),
@@ -113,5 +117,73 @@ export const BATCH_PRESETS=Object.freeze([
   C("yolandes-regal-presence","Царственное присутствие Иоланды","Yolande's Regal Presence",aura,NEW,10,"Разметка подвижной эманации; выбранные цели и эффекты вручную."),
   R("conjure-animals-2024","Призыв животных • 2024","Conjure Animals",danger,NEW,null,null,"Введи габарит стаи и 10-футовой окрестности; перемещение и урон вручную."),
   C("doomtide","Doomtide","Doomtide",danger,"2024 • Heroes of Faerûn",20,"Магическая тьма и спасброски вручную; ритуал круга не увеличивает этот радиус."),
-  C("spellfire-storm","Spellfire Storm","Spellfire Storm",danger,"2024 • Heroes of Faerûn",20,"Площадь цилиндра; урон и помехи колдовству вручную.")
+  C("spellfire-storm","Spellfire Storm","Spellfire Storm",danger,"2024 • Heroes of Faerûn",20,"Площадь цилиндра; урон и помехи колдовству вручную."),
+  // Persistent areas omitted from the first catalogue.
+  C("reverse-gravity","Обратная гравитация","Reverse Gravity",terrain,BOTH,50,"План цилиндра; высота, падение и спасброски вручную."),
+  C("control-weather","Управление погодой","Control Weather",terrain,BOTH,26400,"Пять миль вокруг заклинателя; на обычной боевой карте отметка может не помещаться."),
+  C("pass-without-trace-2024","Бесследное передвижение • 2024","Pass without Trace",aura,NEW,30,"Разметка подвижной эманации 2024; бонусы проверок не выдаются."),
+  R("minor-illusion-image","Малая иллюзия • изображение","Minor Illusion",ward,BOTH,5,5,"Предел основания изображения, не звук. Саму иллюзию ведёт ГМ."),
+  R("silent-image","Безмолвный образ","Silent Image",ward,BOTH,15,15,"Предел основания изображения; фактическая форма и положение вручную."),
+  R("major-image","Высший образ","Major Image",ward,BOTH,20,20,"Предел основания изображения; форму и чувства ведёт ГМ."),
+  C("resilient-sphere","Упругая сфера Отилюка","Otiluke's Resilient Sphere",wall,BOTH,null,"Размер по цели; план границ, перемещение и блокировка вручную."),
+  R("magnificent-mansion","Великолепный особняк Морденкайнена","Mordenkainen's Magnificent Mansion",ward,BOTH,null,null,"Только отдельная комната произвольного плана; не создаёт портал или особняк."),
+  C("arcane-gate","Магические врата • один проход","Arcane Gate",ward,BOTH,null,"Размер на сцене задай вручную; один маркер, второй и телепортация вручную."),
+  C("teleportation-circle","Круг телепортации","Teleportation Circle",ward,BOTH,5,"Отметка круга диаметром 10 футов; активация и телепортация вручную."),
+  C("gate","Врата","Gate",ward,BOTH,null,"Выбери радиус портала; это плановая отметка, не телепортация."),
+  C("delayed-blast-fireball","Огненный шар с задержкой","Delayed Blast Fireball",danger,BOTH,20,"Площадь будущего взрыва; зарядку, завершение и урон ведёт ГМ."),
+  C("antilife-detection-hound","Верный пёс • сигнал","Mordenkainen's Faithful Hound",ward,BOTH,30,"Граница лая и обнаружения; для атаки используется другой шаблон."),
+  C("ashardalons-stride","Поступь Ашардалона","Ashardalon's Stride",aura,F,5,"Расстояние от заклинателя до объектов и существ на пути; это не оставляемая область огня."),
+  C("dark-star","Тёмная звезда","Dark Star",danger,W,40,"Затемнение, тишину, сложную местность и урон ведёт ГМ."),
+  C("ravenous-void","Ненасытная пустота • ядро","Ravenous Void",danger,W,20,"Ядро; притяжение начинается дальше. Побочные эффекты вручную."),
+  C("ravenous-void-pull","Ненасытная пустота • притяжение","Ravenous Void",danger,W,100,"Внешняя зона притяжения, не само ядро; спасброски вручную."),
+  C("alustriels-mooncloak","Лунный плащ Алустриэль","Alustriel's Mooncloak",aura,H,20,"Подвижная область; эффекты подбирает ГМ по тексту заклинания."),
+  C("arcane-pulse","Магический импульс","Arcane Pulse",danger,H,10,"Отметка эманации; спасброски и длительность вручную."),
+  // Cast-only areas: remove after resolving the cast; no effects are applied.
+  K("burning-hands","Огненные ладони","Burning Hands",instant,BOTH,15,"Конус огня от заклинателя."),
+  K("color-spray","Цветные брызги","Color Spray",instant,BOTH,15,"Разметка вспышки; выбор целей и ослепление по редакции вручную."),
+  K("cone-of-cold","Конус холода","Cone of Cold",instant,BOTH,60,"Контур каста; урон вручную."),
+  K("fear","Ужас","Fear",instant,BOTH,30,"Конус первоначального спасброска; сам страх остаётся у целей."),
+  K("prismatic-spray","Радужные брызги","Prismatic Spray",instant,BOTH,60,"Конус; цвета и спасброски вручную."),
+  C("fireball","Огненный шар","Fireball",instant,BOTH,20,"Радиус взрыва; правила эффекта и урона вручную."),
+  L("lightning-bolt","Молния","Lightning Bolt",instant,BOTH,5,100,"Полоса молнии от заклинателя."),
+  L("sunbeam","Солнечный луч","Sunbeam",instant,BOTH,5,60,"Линия одного выпущенного луча; концентрация и следующие лучи вручную."),
+  C("sunburst","Солнечная вспышка","Sunburst",instant,BOTH,60,"Радиус вспышки; урон и ослепление вручную."),
+  C("shatter","Дребезги","Shatter",instant,BOTH,10,"Радиус звукового взрыва."),
+  C("flame-strike","Небесный огонь","Flame Strike",instant,BOTH,10,"Площадь основания цилиндра огня; высота и урон вручную."),
+  C("destructive-wave","Разрушительная волна","Destructive Wave",instant,BOTH,30,"Разметка вокруг заклинателя; выбор существ вручную."),
+  C("circle-of-death","Круг смерти","Circle of Death",instant,BOTH,60,"Радиус области; увеличение от ячейки задаёт ГМ."),
+  C("meteor-swarm","Метеоритный дождь • один метеор","Meteor Swarm",instant,BOTH,40,"Одна из четырёх областей попадания; повтори для каждой точки."),
+  C("freezing-sphere","Ледяная сфера Отилюка","Otiluke's Freezing Sphere",instant,BOTH,60,"Контур взрыва; возможность задержки и лёд на воде вручную."),
+  R("thunderwave","Громовая волна","Thunderwave",instant,BOTH,15,15,"Основание куба; выбирай положение с учётом точки происхождения."),
+  C("thunderclap","Раскат грома","Thunderclap",instant,BOTH,5,"Разметка вокруг заклинателя; сам заклинатель не цель."),
+  C("sword-burst","Вихрь мечей","Sword Burst",instant,T,5,"Разметка вокруг заклинателя; сам заклинатель не цель."),
+  C("word-of-radiance","Слово сияния","Word of Radiance",instant,"2014 • Xanathar / 2024",5,"Разметка радиуса; выбор видимых целей вручную."),
+  C("arms-of-hadar","Щупальца Хадара","Arms of Hadar",instant,BOTH,10,"Отметка вокруг заклинателя; потеря реакций вручную."),
+  C("acid-splash-2024","Брызги кислоты • 2024","Acid Splash",instant,NEW,5,"В 2024 это сфера. Версия 2014 выбирает существ, а не размещает сферу."),
+  C("sleep-2014","Сон • 2014","Sleep",instant,OLD,20,"Радиус первоначального выбора; порог хитов ведёт ГМ."),
+  C("sleep-2024","Сон • 2024","Sleep",instant,NEW,5,"Радиус начального спасброска; повторные спасброски и состояния вручную."),
+  R("hypnotic-pattern","Гипнотический узор","Hypnotic Pattern",instant,BOTH,30,30,"Узор виден кратко; концентрация поддерживает последствия, а не область."),
+  C("confusion","Смятение","Confusion",instant,BOTH,10,"При усилении размер зависит от уровня ячейки; длительное состояние относится к целям."),
+  R("slow","Замедление","Slow",instant,BOTH,40,40,"Основание куба для выбора целей; сам эффект остаётся у поражённых."),
+  C("weird","Кошмар","Weird",instant,BOTH,30,"Радиус выбора целей на момент каста; последующие эффекты не зональные."),
+  C("synaptic-static","Синаптический разряд","Synaptic Static",instant,"2014 • Xanathar / 2024",20,"Разметка первоначального эффекта; штрафы остаются у целей."),
+  R("fire-storm-cube","Огненная буря • один куб","Fire Storm",instant,BOTH,10,10,"Один из десяти смежных кубов; размести нужное количество вручную."),
+  C("call-lightning-strike","Призыв молнии • удар","Call Lightning",instant,BOTH,5,"Разметка попадания одной молнии, не площадь облака."),
+  C("ice-knife-blast","Ледяной нож • взрыв","Ice Knife",instant,"2014 • Xanathar / 2024",5,"Радиус вокруг цели первоначальной атаки, независимо от попадания."),
+  C("snillocs-snowball-swarm","Снежки Сниллока","Snilloc's Snowball Swarm",instant,X,5,"Радиус снежной вспышки."),
+  L("aganazzars-scorcher","Пылающий поток Аганаззара","Aganazzar's Scorcher",instant,X,5,30,"Линия огня от заклинателя."),
+  R("tidal-wave","Приливная волна","Tidal Wave",instant,X,10,30,"Максимальная ширина и длина; вода рассеивается после удара."),
+  C("vitriolic-sphere","Сфера едкой кислоты","Vitriolic Sphere",instant,"2014 • Xanathar / 2024",20,"Разметка взрыва; последующий урон относится к поражённым целям."),
+  C("lightning-arrow","Стрела молнии • взрыв","Lightning Arrow",instant,BOTH,10,"Радиус вспышки вокруг цели атаки."),
+  C("hail-of-thorns","Град шипов","Hail of Thorns",instant,BOTH,5,"Радиус вокруг цели атакующего попадания."),
+  K("conjure-barrage","Призыв залпа","Conjure Barrage",instant,BOTH,60,"Конус одного залпа."),
+  C("conjure-volley","Призыв обстрела","Conjure Volley",instant,BOTH,40,"Площадь основания цилиндра залпа."),
+  K("dragons-breath","Дыхание дракона","Dragon's Breath",instant,"2014 • Xanathar / 2024",15,"Один выдох; длительность относится к возможности выдыхать повторно."),
+  K("draconic-transformation-breath","Драконье превращение • выдох","Draconic Transformation",instant,F,60,"Один выдох; не зона длительности превращения."),
+  K("rimes-binding-ice","Связывающий лёд Райма","Rime's Binding Ice",instant,F,30,"Конус каста; лёд ограничивает поражённых существ, а не сам конус."),
+  K("frost-fingers","Ледяные пальцы","Frost Fingers",instant,"2014 • Icewind Dale: Rime of the Frostmaiden",15,"Конус заклинания; урон вручную."),
+  K("pulse-wave","Импульсная волна","Pulse Wave",instant,W,30,"Конус гравитационного удара; толчок и притяжение вручную."),
+  L("gravity-fissure","Гравитационный разлом • линия","Gravity Fissure",instant,W,5,100,"Основная полоса; окружение линии, притяжение и спасброски вручную."),
+  C("gravity-sinkhole","Гравитационная воронка","Gravity Sinkhole",instant,W,20,"Радиус взрыва; перемещение целей вручную."),
+  C("magnify-gravity","Усиление гравитации","Magnify Gravity",instant,W,10,"Радиус первого эффекта; дальнейшие последствия по правилам заклинания.")
 ]);

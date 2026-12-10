@@ -3,12 +3,12 @@ import assert from "node:assert/strict";
 import {BATCH_PRESETS} from "../scripts/batch-presets.mjs";
 
 test("bulk templates have stable IDs, valid dimensions and no silent automation",()=>{
-  assert.ok(BATCH_PRESETS.length>=65);
+  assert.ok(BATCH_PRESETS.length>=140);
   assert.equal(new Set(BATCH_PRESETS.map(p=>p.id)).size,BATCH_PRESETS.length);
   for(const p of BATCH_PRESETS){
     assert.match(p.id,/^[a-z0-9]+(?:-[a-z0-9]+)*$/);
     for(const k of ["name","english","group","editions","summary"])assert.ok(p[k]);
-    assert.ok(["circle","rectangle","line","ring"].includes(p.shape));
+    assert.ok(["circle","rectangle","line","ring","cone"].includes(p.shape));
     assert.equal(p.automation,"manual");
     assert.ok(p.feet===undefined||Number.isFinite(p.feet)&&p.feet>0);
     assert.ok(p.depthFeet===undefined||Number.isFinite(p.depthFeet)&&p.depthFeet>0);

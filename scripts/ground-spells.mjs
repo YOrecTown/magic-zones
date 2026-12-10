@@ -108,11 +108,11 @@ export async function requestGreaseSave(region,token,event,{manual=false,combat=
 
 export function spikeDistance(region,token,movement) {
   if(!movement||["undo","paste","config","hud"].includes(movement.method)||
-      !Array.isArray(movement.passed?.waypoints)||movement.passed.waypoints.length<2)return 0;
-  const path=movement.passed.waypoints;
+      !Array.isArray(movement.passed?.waypoints)||!movement.passed.waypoints.length||!movement.origin)return 0;
+  const path=[movement.origin,...movement.passed.waypoints];
   const segments=token.segmentizeRegionMovementPath(region,path);
   const insideMove=CONST.REGION_MOVEMENT_SEGMENTS.MOVE;
-  return segments.filter(s=>s.type===insideMove&&!["teleport","fly"].includes(s.action)&&
+  return segments.filter(s=>s.type===insideMove&&!["teleport","fly"].includes(s.action)&&!globalThis.CONFIG?.Token?.movement?.actions?.[s.action]?.teleport&&
     (s.from.x!==s.to.x||s.from.y!==s.to.y))
     .reduce((n,s)=>n+Math.max(0,Number(token.measureMovementPath([
       {...s.from,snapped:s.snapped,action:s.action},{...s.to,snapped:s.snapped,action:s.action}
@@ -125,26 +125,30 @@ export function spikeSteps(regionKey,tokenId,distance,step){
   remember(spikeRemainders,key,Math.max(0,total-count*step));
   return count;
 }
-async function movementEvent(region,{token,movement},enter){
+async function movementEvent(region,{token,movement}) {
   if(!isActiveGM()||!token?.actor||["undo","paste"].includes(movement?.method))return;
-  const z=readZone(region);
-  if(!live(z))return;
-  if(z.preset!=="spike-growth"){
-    if(enter)await requestGreaseSave(region,token,"enter");
-    return;
+  await requestGreaseSave(region,token,"enter");
+}
+// Foundry v14's committed movement hook also sees a drag that crosses the whole
+// zone and lands outside. Older regions do not need to be recreated for this.
+export async function handleSpikeMovement(token,movement){
+  if(!isActiveGM()||!token?.actor||!movement?.id||
+    typeof token.segmentizeRegionMovementPath!=="function"||typeof token.measureMovementPath!=="function")return;
+  for(const region of token.parent?.regions??[]){
+    const z=readZone(region);
+    if(!live(z)||z.preset!=="spike-growth"||z.automation==="manual"||region.hidden||
+      z.exploration===false&&!combatFor(token))continue;
+    const key=region.uuid+":"+token.id+":"+movement.id;
+    if(moveSeen.has(key))continue;
+    const distance=spikeDistance(region,token,movement);
+    if(distance<=0)continue;
+    remember(moveSeen,key);
+    const step=z.step===1.5||(!z.step&&/^(m|м)$/iu.test(region.parent?.grid?.units))?1.5:5;
+    const count=spikeSteps(region.uuid,token.id,distance,step);
+    if(count>0)await card(region,token,"<p>Пройдено в шипах: "+Math.round(distance*100)/100+
+      " "+(step===5?"фт":"м")+"; за полные отрезки с учётом остатка: "+(count*2)+"к4 колющего. Спасброска нет.</p>",
+      {kind:"damage",dice:Math.min(count*2,200),die:4,damageType:"piercing",fail:false});
   }
-  if(z.exploration===false&&!combatFor(token))return;
-  if(typeof token.segmentizeRegionMovementPath!=="function"||typeof token.measureMovementPath!=="function")return;
-  const key=region.uuid+":"+token.id+":"+movement?.id;
-  if(!movement?.id||moveSeen.has(key))return;
-  remember(moveSeen,key);
-  const distance=spikeDistance(region,token,movement);
-  if(distance<=0)return;
-  const step=z.step===1.5||(!z.step&&/^(m|м)$/iu.test(region.parent?.grid?.units))?1.5:5;
-  const count=spikeSteps(region.uuid,token.id,distance,step);
-  if(count>0)await card(region,token,"<p>Пройдено в шипах: "+Math.round(distance*100)/100+
-    " "+(step===5?"фт":"м")+"; за полные отрезки с учётом остатка: "+(count*2)+"к4 колющего. Спасброска нет.</p>",
-    {kind:"damage",dice:Math.min(count*2,200),die:4,damageType:"piercing",fail:false});
 }
 export async function manualZoneTurn(region,token,event) {
   if(!game.user?.isGM||!contains(region,token)||!["start","end"].includes(event))return false;
@@ -225,12 +229,10 @@ export function registerSavingZone() {
   if(!B?.dataModels||!Base)return;
   const ev=CONST.REGION_EVENTS;
   const events={
-    [ev.TOKEN_MOVE_IN]:async function(e){await movementEvent(this.region,e.data,true);},
+    [ev.TOKEN_MOVE_IN]:async function(e){await movementEvent(this.region,e.data);},
     [ev.TOKEN_TURN_START]:async function(e){await requestGreaseSave(this.region,e.data.token,"start",e.data);},
     [ev.TOKEN_TURN_END]:async function(e){await requestGreaseSave(this.region,e.data.token,"end",e.data);}
   };
-  if(ev.TOKEN_MOVE_WITHIN)events[ev.TOKEN_MOVE_WITHIN]=async function(e){await movementEvent(this.region,e.data,false);};
-  if(ev.TOKEN_MOVE_OUT)events[ev.TOKEN_MOVE_OUT]=async function(e){await movementEvent(this.region,e.data,false);};
   if(ev.TOKEN_EXIT)events[ev.TOKEN_EXIT]=async function(e){
     if(isActiveGM()&&readZone(this.region)?.preset==="web"){
       for(const effect of zoneEffects(e.data.token?.actor,this.region,e.data.token?.id))await effect.delete();

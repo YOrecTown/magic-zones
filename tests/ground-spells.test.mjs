@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {greaseShape,greaseData,createGrease,registerSavingZone,GREASE_BEHAVIOR,expireGrease,manualZoneTurn,resolveZoneCard,spikeDistance,spikeSteps,clearZoneConditions} from "../scripts/ground-spells.mjs";
+import {greaseShape,greaseData,createGrease,registerSavingZone,GREASE_BEHAVIOR,expireGrease,manualZoneTurn,handleSpikeMovement,resolveZoneCard,spikeDistance,spikeSteps,clearZoneConditions} from "../scripts/ground-spells.mjs";
 const ctx={distancePixels:20,metric:false,levelId:"floor",floor:10,bounds:{x:100,y:100,width:600,height:600}};
 const p={x:300,y:300};
 test("Grease is a 10 ft square on ground, not a circle or a Plant Growth rule",()=>{
@@ -128,7 +128,7 @@ test("spikes count only traveled in-region distance, excluding flight and telepo
   const make=(a,b,action,type=0)=>({from:{x:a,y:0},to:{x:b,y:0},action,type});
   const token={segmentizeRegionMovementPath:()=>[make(0,20,"walk",1),make(20,29,"walk"),make(29,34,"fly"),make(34,39,"teleport")],
     measureMovementPath:([a,b])=>({distance:b.x-a.x})};
-  const movement={method:"dragging",passed:{waypoints:[{},{}]}};
+  const movement={id:"d1",method:"dragging",origin:{x:0,y:0},passed:{waypoints:[{x:39,y:0}]}};
   assert.equal(spikeDistance({},token,movement),9);
   assert.equal(spikeDistance({},token,{...movement,method:"config"}),0);
   assert.equal(spikeSteps("r","t",9,5),1);
@@ -176,4 +176,27 @@ test("GM-created restraints are tied to the source region and cleaned up without
   assert.equal(await resolveZoneCard(msg),true);assert.equal(effects.length,2);
   await clearZoneConditions(region);
   assert.deepEqual(deleted,[region.uuid]);
+});
+
+test("one committed Foundry waypoint plus origin produces spike damage even crossing an old zone entirely",async()=>{
+  const gm={id:"gm",isGM:true},users=[gm];users.activeGM=gm;
+  const messages=[];game.user=gm;game.users=users;
+  globalThis.ChatMessage={create:async x=>messages.push(x)};
+  const scene={id:"s"}, region={uuid:"Scene.s.Region.spikes",id:"spikes",name:"Spike Growth",parent:scene,
+    getFlag:()=>({type:"active",preset:"spike-growth",expiresAt:600})};
+  scene.regions=[region];
+  const token={id:"t",name:"Token",parent:scene,actor:{},
+    segmentizeRegionMovementPath:(doc,path)=>{
+      assert.equal(doc,region);assert.equal(path.length,2);
+      assert.equal(path[0].x,-10);assert.equal(path[1].x,25);
+      return path[0].elevation>0?[]:[{type:CONST.REGION_MOVEMENT_SEGMENTS.MOVE,action:"walk",
+        from:{x:0,y:0},to:{x:10,y:0}}];
+    },measureMovementPath:([a,b])=>({distance:b.x-a.x})};
+  const move={id:"unique-one-waypoint",method:"dragging",origin:{x:-10,y:0,elevation:0},passed:{waypoints:[{x:25,y:0,elevation:0}]}};
+  await handleSpikeMovement(token,move);
+  await handleSpikeMovement(token,move);
+  await handleSpikeMovement(token,{...move,id:"fly-above",origin:{...move.origin,elevation:15}});
+  assert.equal(messages.length,1);
+  assert.equal(messages[0].flags["magic-zones"].resultCard.dice,4);
+  assert.equal(messages[0].flags["magic-zones"].resultCard.damageType,"piercing");
 });

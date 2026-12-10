@@ -12,3 +12,15 @@
 .mz-swatch{flex:0 0 11px;width:11px;height:11px;border:1px solid #fff9;border-radius:50%}
 .mz-panel button.mz-primary{font-weight:600}
 .mz-manager{max-height:min(65vh,560px);overflow:auto}.mz-preset-list{max-height:min(43vh,375px);overflow:auto}.mz-preset-list .mz-row{border-top:1px solid #87988755;padding-top:7px}.mz-preset-list p{flex:1 1 270px;margin:0}
+
+.mz-panel.mz-manager{top:72px;bottom:auto;left:80px;transform:none;width:min(460px,calc(100vw - 16px));max-height:calc(100dvh - 16px);box-sizing:border-box;overflow:auto}
+.mz-manager-handle{cursor:grab;touch-action:none;user-select:none;position:sticky;top:0;background:#1a2222;padding:7px 8px;z-index:1;border-radius:4px}
+.mz-manager-handle:active{cursor:grabbing}
+.mz-manager-handle::before{content:"⠿";pointer-events:none;margin-right:.55em;color:#9eb397}
+.mz-catalog-filters{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:5px;margin:9px 0}
+.mz-catalog-filters input{grid-column:1/-1}
+.mz-catalog-filters select,.mz-catalog-filters input{width:100%;min-width:0}
+.mz-catalog-count{font-size:.87rem;color:#cbd8c5}
+.mz-preset-list{max-height:min(53vh,520px)}
+.mz-preset-list .mz-row strong,.mz-preset-list .mz-row p{flex:1 1 100%}
+@media (max-width:560px){.mz-panel.mz-manager{left:8px}}

@@ -26,14 +26,15 @@ test("one token toolbar button leads to zone list and a searchable preset inbox 
   const walk=(e)=>[e,...e.children.flatMap(walk)];
   globalThis.document={body,createElement:n=>new Element(n),createTextNode:t=>Object.assign(new Element("#text"),{textContent:t}),querySelector:q=>walk(body).find(e=>e.className?.split(" ").includes(q.slice(1)))};
   globalThis.ui={notifications:{error:assert.fail,warn:assert.fail}};
-  await import("../scripts/main.mjs");
+  const {clampZonePanel}=await import("../scripts/main.mjs");
+  assert.deepEqual(clampZonePanel({x:900,y:-5},400,300,1000,700),{x:592,y:8});
   const controls={tokens:{tools:{}}};hooks.get("getSceneControlButtons")(controls);
   assert.deepEqual(Object.keys(controls.tokens.tools),["magicZones"]);
   const open=controls.tokens.tools.magicZones.onChange;
   const find=name=>walk(body).find(e=>e.textContent===name);
   const click=async name=>{const el=find(name);assert.ok(el,name);el.dispatchEvent(new Event("click"));await new Promise(r=>setImmediate(r));};
   await open();assert.equal(find("Рост растений (Plant Growth)"),undefined);
-  await click("Новая зона");assert.ok(find("Рост растений (Plant Growth)"));assert.ok(find("Разместить самому"));assert.ok(find("Передать игроку"));
+  await click("Новая зона");assert.ok(find("Рост растений (Plant Growth)"));assert.ok(find("Разместить самому"));assert.ok(find("Передать игроку"));assert.ok(find("Все редакции"));assert.ok(find("Слева"));assert.ok(find("Справа"));assert.ok(find("Туманный туман (Fog Cloud)")||walk(body).some(e=>e.textContent.endsWith("(Fog Cloud)")));
   const search=walk(body).find(e=>e.tag==="input");
   search.value="невозможный запрос";search.dispatchEvent(new Event("input"));
   assert.equal(find("Рост растений (Plant Growth)"),undefined);assert.ok(find("Нет готовых пресетов по этому запросу."));

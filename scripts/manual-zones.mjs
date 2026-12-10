@@ -1,12 +1,19 @@
 import {pointOK,zoneAppearance} from "./geometry.mjs";
 const ID="magic-zones";
-const allowed=new Set(["circle","rectangle","line","ring"]);
+const allowed=new Set(["circle","rectangle","line","ring","cone"]);
 export function displayShapes(ctx,{shape,size,depth,angle=0},center){
   if(!pointOK(center,ctx.bounds)||!Number.isFinite(ctx.distancePixels)||ctx.distancePixels<=0||
      !allowed.has(shape)||!Number.isFinite(size)||size<=0||size>100000||!Number.isFinite(angle))return [];
   const d=ctx.distancePixels,x=center.x,y=center.y,side=size*d;
   const circle=(r,hole=false)=>({type:"circle",x,y,radius:r,hole,gridBased:false});
   if(shape==="circle")return [circle(side)];
+  if(shape==="cone"){
+    const degrees=Number.isFinite(depth)?depth:2*Math.atan(.5)*180/Math.PI;
+    if(degrees<=0||degrees>=180)return [];
+    const direction=angle*Math.PI/180;
+    const u=Math.cos(direction),v=Math.sin(direction),half=side*Math.tan(degrees*Math.PI/360);
+    return [{type:"polygon",points:[x,y,x+side*u-half*v,y+side*v+half*u,x+side*u+half*v,y+side*v-half*u],hole:false}];
+  }
   if(!Number.isFinite(depth)||depth<=0||depth>100000)return [];
   const other=depth*d;
   if(shape==="ring")return other>=side?[]:[circle(side),circle(side-other,true)];

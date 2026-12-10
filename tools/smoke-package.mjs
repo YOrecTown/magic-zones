@@ -11,6 +11,7 @@ for(const type of [saving.GREASE_BEHAVIOR,terrain.TERRAIN_TYPE])assert.ok(server
 const hooks = new Map();
 globalThis.Hooks = { on: (name, callback) => hooks.set(name, callback), once: (name, callback) => hooks.set(name, callback) };
 await import(pathToFileURL(resolve(process.argv[2], "scripts/main.mjs")).href);
+assert.equal(typeof hooks.get("moveToken"), "function", "Module registered committed movement handler");
 const toolHook = hooks.get("getSceneControlButtons");
 assert.equal(typeof toolHook, "function", "Module registered the Foundry controls hook");
 const controls = {tokens: {tools: {select: {order: 0}}}};

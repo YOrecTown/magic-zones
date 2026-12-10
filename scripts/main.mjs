@@ -2,7 +2,7 @@ import {sanitizeDraft,canSubmit,newestDraft,zoneAppearance,squareGrid,reposition
 import {editOnMap,disposeEditor} from "./editor.mjs";
 import {PLANT_GROWTH,GREASE,findPresets,presetLabel} from "./presets.mjs";
 import {displayShapes,placeManualZone} from "./manual-zones.mjs";
-import {registerSavingZone,createGrease,greaseShape,expireGrease,manualZoneTurn,renderZoneCard,clearZoneConditions} from "./ground-spells.mjs";
+import {registerSavingZone,createGrease,greaseShape,expireGrease,manualZoneTurn,renderZoneCard,clearZoneConditions,handleSpikeMovement} from "./ground-spells.mjs";
 import {registerTokenTerrain,tokenTerrainBehavior,applyTokenExclusions,TERRAIN_NAME} from "./token-terrain.mjs";
 
 const ID="magic-zones", LABEL=PLANT_GROWTH.name;
@@ -54,7 +54,7 @@ async function commit(ctx,raw,target) {
   return region;
 }
 
-function localSceneEdit(target,{moving=false}={}) {
+function localSceneEdit(target,{moving=false,catalog=false}={}) {
   const ctx=context(); if(!ctx)return;
   ctx.allowOverhang=true;
   editorGrant=null;
@@ -65,7 +65,7 @@ function localSceneEdit(target,{moving=false}={}) {
       moving,
       onClose:restore,
       onCancel:()=>{if(target)info("Изменения отменены. Исходная зона и проходы сохранены.");manager(true);},
-      onSave:async shapes=>{const r=await commit(ctx,shapes,target?.id);info((moving?"Перенесено: ":"Сохранено: ")+r.name);}
+      onSave:async shapes=>{const r=await commit(ctx,shapes,target?.id);info((moving?"Перенесено: ":"Сохранено: ")+r.name);if(catalog)manager(true,"create");}
     });
   } catch(e){restore();throw e;}
 }
@@ -196,10 +196,10 @@ async function startManual(preset){
   const unit=ctx.metric?"м":"фт", convert=ft=>Number.isFinite(ft)?(ctx.metric?Math.round(ft*0.3*100)/100:ft):undefined;
   const editions=(preset.editions.match(/2014|2024/g)??[]).filter((year,i,all)=>all.indexOf(year)===i);
   if(editions.length>1)dropdown("edition","Редакция",editions.map(y=>[y,y]),"2024");
-  dropdown("shape","Форма",[["circle","Круг"],["rectangle","Прямоугольник"],["line","Линия (полоса)"],["ring","Кольцо"]],preset.shape);
-  number("size","Радиус круга/кольца или ширина полосы, "+unit,convert(preset.feet),0.01);
-  number("depth","Длина полосы или толщина кольца, "+unit,convert(preset.depthFeet??(preset.shape==="rectangle"?preset.feet:undefined)),0.01);
-  number("angle","Поворот полосы, °",0);
+  dropdown("shape","Форма",[["circle","Круг"],["rectangle","Прямоугольник"],["line","Линия (полоса)"],["ring","Кольцо"],["cone","Конус"]],preset.shape);
+  number("size","Радиус круга/кольца, длина конуса или ширина фигуры, "+unit,convert(preset.feet),0.01);
+  number("depth",preset.shape==="cone"?"Угол раскрытия конуса, ° (пусто — стандарт D&D)":"Длина фигуры или толщина кольца, "+unit,preset.shape==="cone"?preset.depthFeet:convert(preset.depthFeet??(preset.shape==="rectangle"?preset.feet:undefined)),0.01);
+  number("angle","Поворот фигуры, ° (0 — вправо для конуса)",0);
   const result=await D().input({
     window:{title:presetLabel(preset)},content:node.outerHTML,modal:true,rejectClose:false,
     ok:{label:"Выбрать место",callback:(_event,button)=>{
@@ -210,13 +210,13 @@ async function startManual(preset){
   if(!result)return;
   if(canvas.scene?.id!==ctx.sceneId||canvas.level?.id!==ctx.levelId)return;
   if(!displayShapes(ctx,result,{x:ctx.bounds.x,y:ctx.bounds.y}).length){
-    warn("Проверь размеры шаблона. Для кольца толщина должна быть меньше радиуса.");manager(true,"create");return;
+    warn("Проверь размеры шаблона. Для кольца толщина меньше радиуса, для конуса угол меньше 180°.");manager(true,"create");return;
   }
   editOnMap(ctx,null,{title:presetLabel(preset),shapeAt:p=>displayShapes(ctx,result,p),
     onCancel:()=>manager(true,"create"),
     onSave:async shapes=>{
       const region=await placeManualZone(game.scenes.get(ctx.sceneId),ctx,preset,result.edition,shapes);
-      info("Шаблон размещён: "+region.name+". Эффекты ведёт мастер.");
+      info("Шаблон размещён: "+region.name+". Эффекты ведёт мастер.");manager(true,"create");
     }
   });
 }
@@ -265,7 +265,7 @@ async function startGround(preset){
       const s=shapes[0], scene=game.scenes.get(ctx.sceneId);
       const colorUsed=scenes(scene).filter(r=>state(r)?.type==="active"&&state(r)?.levelId===ctx.levelId).map(r=>String(r.color));
       const region=await createGrease(scene,ctx,s.type==="circle"?s:{x:s.x+s.width/2,y:s.y+s.height/2},{...options,colorUsed});
-      info("Сохранено: "+region.name);
+      info("Сохранено: "+region.name);manager(true,"create");
     }
   });
 }
@@ -321,6 +321,44 @@ async function revoke(region){
   await region.delete();info("Размещение отозвано.");
 }
 
+const catalogView={query:"",group:"",edition:"",mode:"",scroll:0};
+let managerPosition=null;
+export function clampZonePanel(pos,width,height,vw,vh){
+  const limit=(v,edge)=>Math.max(8,Math.min(v,Math.max(8,edge-8)));
+  return {x:limit(pos.x,vw-width),y:limit(pos.y,vh-height)};
+}
+function mountManager(panel,handle){
+  document.body.append(panel);
+  if(!panel.style||!panel.getBoundingClientRect)return;
+  const key="magic-zones.panel."+game.world?.id+"."+game.user?.id;
+  if(!managerPosition){
+    try{
+      const data=JSON.parse(globalThis.localStorage?.getItem(key)??"null");
+      if(Number.isFinite(data?.x)&&Number.isFinite(data?.y))managerPosition=data;
+    }catch{}
+  }
+  function position(x,y){
+    const box=panel.getBoundingClientRect();
+    managerPosition=clampZonePanel({x,y},box.width,box.height,innerWidth,innerHeight);
+    panel.style.left=managerPosition.x+"px";panel.style.top=managerPosition.y+"px";
+  }
+  function save(){try{globalThis.localStorage?.setItem(key,JSON.stringify(managerPosition));}catch{}}
+  panel.mzDock=side=>{position(side==="left"?80:innerWidth-panel.getBoundingClientRect().width-8,72);save();};
+  const box=panel.getBoundingClientRect();
+  position(managerPosition?.x??box.left,managerPosition?.y??box.top);
+  let drag=null;
+  handle.addEventListener("pointerdown",e=>{
+    if(e.button!==0)return;
+    const rect=panel.getBoundingClientRect();
+    drag={pointer:e.pointerId,x:e.clientX-rect.left,y:e.clientY-rect.top};
+    handle.setPointerCapture?.(e.pointerId);e.preventDefault();
+  });
+  handle.addEventListener("pointermove",e=>{
+    if(drag?.pointer===e.pointerId)position(e.clientX-drag.x,e.clientY-drag.y);
+  });
+  const drop=e=>{if(drag?.pointer===e.pointerId){drag=null;save();}};
+  for(const name of ["pointerup","pointercancel","lostpointercapture"])handle.addEventListener(name,drop);
+}
 function manager(force=false,view="active"){
   const ctx=context(); if(!ctx)return;
   if(document.querySelector(".mz-manager")){
@@ -328,7 +366,7 @@ function manager(force=false,view="active"){
     panelClose();
   }
   const panel=document.createElement("section");panel.className="mz-panel mz-manager";
-  const header=document.createElement("strong");header.textContent="Магические зоны";
+  const header=document.createElement("strong");header.textContent="Магические зоны";header.className="mz-manager-handle";header.title="Перетащи окно за заголовок";
   const message=document.createElement("p");
   const assignment=game.user.isGM?null:playerDraft();
   if(!game.user.isGM){
@@ -344,32 +382,53 @@ function manager(force=false,view="active"){
   }
   function btn(r,name,action){const b=document.createElement("button");b.type="button";b.textContent=name;b.addEventListener("click",run(action));r.append(b);}
   const bar=row();
+  btn(bar,"Слева",()=>panel.mzDock?.("left"));
+  btn(bar,"Справа",()=>panel.mzDock?.("right"));
   if(game.user.isGM&&view==="create"){
     btn(bar,"К зонам на сцене",()=>manager(true));
     btn(bar,"Закрыть",panelClose);
-    const search=document.createElement("input"), list=document.createElement("div");
-    search.type="search";search.placeholder="Название на русском или английском";
+    const search=document.createElement("input"), list=document.createElement("div"), filters=document.createElement("div");
+    search.type="search";search.placeholder="Название по-русски или по-английски";search.value=catalogView.query;
     search.setAttribute("aria-label","Найти заклинание");
-    list.className="mz-preset-list";
-    const manual=document.createElement("input");manual.type="checkbox";
-    const manualLabel=document.createElement("label");manualLabel.append(manual,document.createTextNode(" Включая шаблоны с ручными эффектами"));
-    panel.append(search,manualLabel,list);
+    list.className="mz-preset-list";filters.className="mz-catalog-filters";
+    const count=document.createElement("p");count.className="mz-catalog-count";count.setAttribute("aria-live","polite");
+    function select(key,label,values){
+      const el=document.createElement("select");el.setAttribute("aria-label",label);el.title=label;
+      for(const [v,name] of values){const o=document.createElement("option");o.value=v;o.textContent=name;el.append(o);}
+      el.value=catalogView[key];
+      el.addEventListener("change",()=>{catalogView[key]=el.value;list.scrollTop=0;fill();});
+      return el;
+    }
+    const catalogue=findPresets();
+    const groups=Array.from(new Set(catalogue.map(p=>p.group))).sort((a,b)=>a.localeCompare(b,"ru"));
+    filters.append(search,select("group","Категория",[["","Все категории"],...groups.map(g=>[g,g])]),
+      select("edition","Редакция",[["","Все редакции"],["2014","2014 и дополнения"],["2024","2024 и дополнения"]]),
+      select("mode","Автоматизация",[["","Все пресеты"],["rules","С механикой"],["manual","Только шаблоны"]]));
+    panel.append(filters,count,list);
     function fill(){
       list.replaceChildren();
-      for(const preset of findPresets(search.value??"").filter(p=>(!(p.id===GREASE.id||p.ground)||game.system?.id==="dnd5e")&&(p.automation!=="manual"||manual.checked||Boolean(search.value?.trim())))){
+      const items=findPresets(catalogView.query).filter(p=>
+        (!(p.id===GREASE.id||p.ground)||game.system?.id==="dnd5e")&&
+        (!catalogView.group||p.group===catalogView.group)&&(!catalogView.edition||p.editions.includes(catalogView.edition))&&
+        (!catalogView.mode||(catalogView.mode==="manual")===(p.automation==="manual")))
+        .sort((a,b)=>Number(a.automation==="manual")-Number(b.automation==="manual")||a.name.localeCompare(b.name,"ru"));
+      count.textContent="Показано: "+items.length+" из "+catalogue.length;
+      for(const preset of items){
         const entry=document.createElement("div"), name=document.createElement("strong"), desc=document.createElement("p");
         name.textContent=presetLabel(preset);
-        desc.textContent=(preset.automation==="manual"?"Ручные эффекты · ":"")+preset.group+" · D&D "+preset.editions+" · "+preset.summary;
+        desc.textContent=(preset.automation==="manual"?"Только шаблон":"С механикой")+" · "+preset.group+" · D&D "+preset.editions+" · "+preset.summary;
         entry.className="mz-row";entry.append(name,desc);list.append(entry);
+        const choose=fn=>async()=>{catalogView.scroll=list.scrollTop??0;panelClose();await fn();};
         if(preset.id===PLANT_GROWTH.id){
-          btn(entry,"Разместить самому",()=>{panelClose();localSceneEdit()});
-          btn(entry,"Передать игроку",async()=>{panelClose();await choosePlayer()});
-        }else if(preset.id===GREASE.id||preset.ground)btn(entry,"Разместить",async()=>{panelClose();await startGround(preset)});
-        else if(preset.automation==="manual")btn(entry,"Только шаблон",async()=>{panelClose();await startManual(preset)});
+          btn(entry,"Разместить самому",choose(()=>localSceneEdit(null,{catalog:true})));
+          btn(entry,"Передать игроку",choose(choosePlayer));
+        }else if(preset.id===GREASE.id||preset.ground)btn(entry,"Разместить",choose(()=>startGround(preset)));
+        else if(preset.automation==="manual")btn(entry,"Разместить",choose(()=>startManual(preset)));
       }
       if(!list.children.length){const none=document.createElement("p");none.textContent="Нет готовых пресетов по этому запросу.";list.append(none);}
     }
-    search.addEventListener("input",fill);manual.addEventListener("change",fill);fill();document.body.append(panel);return;
+    search.addEventListener("input",()=>{catalogView.query=search.value??"";list.scrollTop=0;fill();});
+    fill();mountManager(panel,header);list.scrollTop=catalogView.scroll;return;
   }
   if(assignment){
     btn(bar,state(assignment).editing?"Изменить зону":"Начать размещение",()=>startDraft(assignment));
@@ -410,12 +469,13 @@ function manager(force=false,view="active"){
       btn(row(name),"Отозвать",async()=>{panelClose();await revoke(region)});
     }
   }
-  document.body.append(panel);
+  mountManager(panel,header);
 }
 
 Hooks.once("init",()=>{registerTokenTerrain();registerSavingZone();});
 Hooks.once("ready",run(expireGrease));
 Hooks.on("updateWorldTime",run(expireGrease));
+Hooks.on("moveToken",run(handleSpikeMovement));
 Hooks.on("renderChatMessageHTML",renderZoneCard);
 Hooks.on("deleteRegion",run(clearZoneConditions));
 Hooks.on("getSceneControlButtons",controls=>{
