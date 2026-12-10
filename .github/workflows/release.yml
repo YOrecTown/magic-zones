@@ -1,0 +1,18 @@
+name: Foundry module release
+on:
+  push:
+    tags: ["v*"]
+permissions:
+  contents: write
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: node --test tests/*.test.mjs
+      - name: Build and verify manifest
+        run: python3 tools/package.py "${GITHUB_REF_NAME}"
+      - name: Publish new release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "${GITHUB_REF_NAME}" dist/module.json dist/magic-zones.zip --verify-tag --title "Магические зоны ${GITHUB_REF_NAME}" --generate-notes --latest
