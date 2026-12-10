@@ -1,4 +1,4 @@
-import {sanitizeDraft,canSubmit,newestDraft,zoneAppearance,TTL} from "./geometry.mjs";
+import {sanitizeDraft,canSubmit,newestDraft,zoneAppearance,squareGrid,repositionRegion,suppressRegionPreview,TTL} from "./geometry.mjs";
 import {editOnMap,disposeEditor} from "./editor.mjs";
 
 const ID="magic-zones", LABEL="Рост растений";
@@ -21,7 +21,7 @@ function context() {
   if(!metric&&!["","ft","foot","feet","ф","фт","фут","футы","футов","'"].includes(unit)){
     warn("Неизвестные единицы сцены. Для первого теста выбери футы или метры.");return null;
   }
-  return {sceneId:canvas.scene.id,levelId:canvas.level.id,radius:(metric?30:100)*d.distancePixels,
+  return {sceneId:canvas.scene.id,levelId:canvas.level.id,radius:(metric?30:100)*d.distancePixels,grid:squareGrid(canvas.grid),
     bounds:{x:p.x,y:p.y,width:p.width,height:p.height}};
 }
 
@@ -31,12 +31,7 @@ async function commit(ctx,raw,target) {
   if(!scene)throw Error("Сцена не найдена.");
   const shapes=sanitizeDraft(raw,ctx);
   if(!shapes)throw Error("Проверь границы и вырезы: рисунок зоны не прошёл проверку.");
-  if(target) {
-    const current=scene.regions.get(target);
-    if(state(current)?.type!=="active")throw Error("Исходной зоны уже нет.");
-    await current.update({shapes});
-    return current;
-  }
+  if(target)return repositionRegion(scene,target,shapes,r=>state(r)?.type==="active");
   const visibleZones=scenes(scene).filter(r=>state(r)?.type==="active"&&state(r)?.levelId===ctx.levelId);
   const n=visibleZones.length;
   const byName=new Set(scenes(scene).map(r=>r.name));
@@ -55,12 +50,18 @@ async function commit(ctx,raw,target) {
   return region;
 }
 
-function localSceneEdit(target) {
+function localSceneEdit(target,{moving=false}={}) {
   const ctx=context(); if(!ctx)return;
   editorGrant=null;
-  editOnMap(ctx,target?.toObject().shapes,{
-    onSave:async shapes=>{const r=await commit(ctx,shapes,target?.id);info("Сохранено: "+r.name);}
-  });
+  disposeEditor();
+  const restore=suppressRegionPreview(target?.object);
+  try {
+    editOnMap(ctx,target?.toObject().shapes,{
+      moving,
+      onClose:restore,
+      onSave:async shapes=>{const r=await commit(ctx,shapes,target?.id);info((moving?"Перенесено: ":"Сохранено: ")+r.name);}
+    });
+  } catch(e){restore();throw e;}
 }
 
 function panelClose(){document.querySelector(".mz-manager")?.remove();}
@@ -225,6 +226,7 @@ function manager(force=false){
     if(s.type==="active"&&game.user.isGM){
       const r=row(region.name); const swatch=document.createElement("i"); swatch.className="mz-swatch";swatch.style.backgroundColor=String(region.color);r.prepend(swatch);
       btn(r,"Изменить",()=>{panelClose();localSceneEdit(region)});
+      btn(r,"Перенести",()=>{panelClose();localSceneEdit(region,{moving:true})});
       btn(r,"Передать правку",async()=>{panelClose();await choosePlayer(region)});
       btn(r,"Снять",async()=>{panelClose();await removeZone(region)});
     }

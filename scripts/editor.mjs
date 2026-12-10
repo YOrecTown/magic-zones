@@ -1,4 +1,4 @@
-import {pointOK,rectFrom,MAX_HOLES} from "./geometry.mjs";
+import {pointOK,passageFrom,relocateShapes,sanitizeDraft,MAX_HOLES} from "./geometry.mjs";
 
 const NS="http://www.w3.org/2000/svg";
 function svg(name,attrs={},parent) {
@@ -13,12 +13,13 @@ function drawShape(parent,s,attrs={}) {
   if(s.type==="polygon") return svg("polygon",{points:s.points.join(" "),...attrs},parent);
 }
 export function disposeEditor() { document.querySelector(".mz-editor")?.dispatchEvent(new Event("mz-close")); }
-export function editOnMap(context,existing,{onSave,onCancel,delegated=false}={}) {
+export function editOnMap(context,existing,{onSave,onCancel,onClose,delegated=false,moving=false}={}) {
   disposeEditor();
   const view=canvas.app.canvas ?? canvas.app.view;
   if (!view?.getBoundingClientRect || !canvas.stage) throw Error("Нет доступа к карте.");
   let base=existing?.[0] ?? null, holes=(existing??[]).slice(1), hover=null, tool=null, vertices=[], busy=false;
-  let stage=base?"holes":"center", closed=false, frame, lastProjection, dirty=true;
+  let anchor=moving&&base?[base,...holes]:null;
+  let stage=base&&!moving?"holes":"center", closed=false, frame, lastProjection, dirty=true;
   const panel=document.createElement("section"); panel.className="mz-panel mz-editor";
   panel.setAttribute("aria-label","Редактор магической зоны");
   const layer=svg("svg",{class:"mz-overlay","aria-hidden":"true"},document.body);
@@ -29,7 +30,7 @@ export function editOnMap(context,existing,{onSave,onCancel,delegated=false}={})
 
   function cleanup() {
     if(closed)return;
-    closed=true; scope.abort(); cancelAnimationFrame(frame); panel.remove(); layer.remove();
+    closed=true; scope.abort(); cancelAnimationFrame(frame); panel.remove(); layer.remove(); onClose?.();
   }
   function cancel(){ if(busy)return; cleanup(); onCancel?.(); }
   listen(panel,"mz-close",cleanup);
@@ -47,17 +48,19 @@ export function editOnMap(context,existing,{onSave,onCancel,delegated=false}={})
     if(!dirty&&projection===lastProjection)return;
     dirty=false;lastProjection=projection;layer.replaceChildren();
     const root=svg("g",{transform:"matrix("+[(u.x-p.x)*sx,(u.y-p.y)*sy,(v.x-p.x)*sx,(v.y-p.y)*sy,r.left+p.x*sx,r.top+p.y*sy].join(" ")+")"},layer);
-    const shape=base??(hover?{type:"circle",...hover,radius:context.radius}:null);
+    const floated=stage==="center"&&anchor&&hover?relocateShapes(anchor,hover,context.grid):null;
+    const shape=stage==="center"?(floated?.[0]??(hover?{type:"circle",...hover,radius:context.radius}:null)):base;
+    const visibleHoles=stage==="center"?(floated?.slice(1)??[]):holes;
     if(shape){
       const defs=svg("defs",{},root);
       const mask=svg("mask",{id:maskId,maskUnits:"userSpaceOnUse",x:shape.x-shape.radius-4,y:shape.y-shape.radius-4,width:shape.radius*2+8,height:shape.radius*2+8},defs);
-      drawShape(mask,shape,{fill:"white"}); for(const h of holes)drawShape(mask,h,{fill:"black"});
+      drawShape(mask,shape,{fill:"white"}); for(const h of visibleHoles)drawShape(mask,h,{fill:"black"});
       drawShape(root,shape,{fill:"#5abc48","fill-opacity":.28,mask:"url(#"+maskId+")"});
       drawShape(root,shape,{fill:"none",stroke:"#b8f994","stroke-width":2,"vector-effect":"non-scaling-stroke"});
-      for(const h of holes)drawShape(root,h,{fill:"none",stroke:"#f5f0bc","stroke-width":1.5,"stroke-dasharray":"5 4","vector-effect":"non-scaling-stroke"});
+      for(const h of visibleHoles)drawShape(root,h,{fill:"none",stroke:"#f5f0bc","stroke-width":1.5,"stroke-dasharray":"5 4","vector-effect":"non-scaling-stroke"});
     }
     const ink={fill:"#fff5a6","fill-opacity":.12,stroke:"#fff5a6","stroke-width":2,"vector-effect":"non-scaling-stroke"};
-    if(tool==="rect"&&vertices.length&&hover)drawShape(root,rectFrom(vertices[0],hover),ink);
+    if(tool==="rect"&&hover&&(vertices.length||context.grid))drawShape(root,passageFrom(vertices[0]??hover,hover,context.grid),ink);
   }
   function tick(){ if(closed)return; if(canvas.scene?.id!==context.sceneId||canvas.level?.id!==context.levelId){cleanup();return} preview(); frame=requestAnimationFrame(tick); }
   function choose(t){
@@ -67,7 +70,7 @@ export function editOnMap(context,existing,{onSave,onCancel,delegated=false}={})
   function back(){
     if(tool){tool=null;vertices=[]}
     else if(stage==="confirm"){stage="center";base=null;}
-    else {stage="center";base=null}
+    else {anchor=base?[base,...holes]:null;stage="center";base=null}
     render();
   }
   async function save(){
@@ -80,7 +83,7 @@ export function editOnMap(context,existing,{onSave,onCancel,delegated=false}={})
     dirty=true;panel.replaceChildren();
     const heading=document.createElement("strong"), copy=document.createElement("p"), row=document.createElement("div");
     heading.textContent="Рост растений · "+(stage==="holes"?"2 из 2: свободные проходы":"1 из 2: место зоны");
-    copy.textContent=busy?"Сохраняю…":stage==="center"?"Щёлкни на карте там, где должен быть центр круга.":stage==="confirm"?"Нажми «Подтвердить место», чтобы выбрать свободные проходы.":tool==="rect"?(vertices.length?"Щёлкни по противоположному углу прохода.":"Щёлкни на карте по первому углу прохода."):"Цветная заливка — заросли. Чтобы оставить участок свободным, нажми «Добавить проход». Проходов: "+holes.length;
+    copy.textContent=busy?"Сохраняю…":stage==="center"?(anchor?"Щёлкни по новому месту. Проходы перемещаются вместе с зоной.":"Щёлкни на карте там, где должен быть центр круга."):stage==="confirm"?"Нажми «Подтвердить место», чтобы выбрать свободные проходы.":tool==="rect"?(vertices.length?context.grid?"Щёлкни по последней клетке прохода. Для одной клетки щёлкни в неё снова.":"Щёлкни по противоположному углу прохода.":context.grid?"Щёлкни по первой клетке прохода.":"Щёлкни по первому углу прохода."):"Цветная заливка — заросли. Чтобы оставить участок свободным, нажми «Добавить проход». Проходов: "+holes.length;
     row.className="mz-actions";panel.append(heading,copy,row);
     const btn=(label,fn,primary=false,disabled=false)=>{
       const b=document.createElement("button");b.type="button";b.textContent=label;b.disabled=busy||disabled;
@@ -104,10 +107,18 @@ export function editOnMap(context,existing,{onSave,onCancel,delegated=false}={})
     if(busy||e.button!==0||stage==="confirm"||stage==="holes"&&!tool)return;
     const p=mapPoint(e); if(!pointOK(p,context.bounds))return;
     e.preventDefault();e.stopImmediatePropagation();
-    if(stage==="center"){base={type:"circle",x:p.x,y:p.y,radius:context.radius,gridBased:false};stage="confirm";}
+    if(stage==="center"){
+      if(anchor){
+        const moved=relocateShapes(anchor,p,context.grid);
+        const clean=sanitizeDraft(moved,context);
+        if(!clean){ui.notifications.warn("Проход выходит за пределы карты. Выбери другое место или убери проход перед переносом.");return;}
+        [base,...holes]=clean;
+      }else base={type:"circle",x:p.x,y:p.y,radius:context.radius,gridBased:false};
+      stage="confirm";
+    }
     else if(tool==="rect"){
       if(!vertices.length)vertices=[p];
-      else {const rect=rectFrom(vertices[0],p);if(rect.width<1||rect.height<1)return;holes.push(rect);tool=null;vertices=[];}
+      else {const rect=passageFrom(vertices[0],p,context.grid);if(rect.width<1||rect.height<1)return;holes.push(rect);tool=null;vertices=[];}
     }
     render();
   },{capture:true});
