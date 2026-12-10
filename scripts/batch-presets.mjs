@@ -1,0 +1,117 @@
+// Footprints for manual play, NOT implementations of the spells' mechanics.
+// Dimensions are in feet: circle/ring = radius; rectangle/line = width.
+// depthFeet is length (rectangle/line) or thickness (ring). An omitted size
+// must be chosen by the GM. Changing the edition does not infer a new size.
+// Core: https://www.dndbeyond.com/sources/dnd/basic-rules-2014/spells
+//       https://www.dndbeyond.com/sources/dnd/br-2024/spell-descriptions
+// Other official books: their publication labels appear on the presets.
+
+const BOTH="2014 / 2024", NEW="2024", OLD="2014";
+const X="2014 • Xanathar", T="2014 • Tasha", F="2014 • Fizban";
+const terrain="Местность", obscure="Видимость и звук", wall="Стены и барьеры",
+  danger="Урон и контроль", aura="Ауры", ward="Охрана и иллюзии";
+function manual(id,name,english,group,editions,shape,feet,depthFeet,summary) {
+  return Object.freeze({id,name,english,group,editions,shape,
+    ...(feet!=null?{feet}:{}),...(depthFeet!=null?{depthFeet}:{}),summary,automation:"manual"});
+}
+const C=(id,n,e,g,s,f,m)=>manual(id,n,e,g,s,"circle",f,null,m);
+const R=(id,n,e,g,s,f,d,m)=>manual(id,n,e,g,s,"rectangle",f,d,m);
+const L=(id,n,e,g,s,w,l,m)=>manual(id,n,e,g,s,"line",w,l,m);
+const O=(id,n,e,g,s,r,w,m)=>manual(id,n,e,g,s,"ring",r,w,m);
+
+export const BATCH_PRESETS=Object.freeze([
+  C("fog-cloud","Туманное облако","Fog Cloud",obscure,BOTH,20,"Радиус базового каста; густой туман и ветер ведёт ГМ."),
+  C("darkness","Тьма","Darkness",obscure,BOTH,15,"Только контур: блокировку видимости и перемещение за предметом ведёт ГМ."),
+  C("silence","Тишина","Silence",obscure,BOTH,20,"Только контур; звук и вербальные компоненты не блокируются автоматически."),
+  L("gust-of-wind","Порыв ветра","Gust of Wind",obscure,BOTH,10,60,"Линия от заклинателя; толчок, движение против ветра и смена направления вручную."),
+  L("wind-wall","Стена ветра","Wind Wall",wall,BOTH,1,50,"Прямая разметка до 50 фт; изгибы, урон и преграда для снарядов вручную."),
+  C("stinking-cloud","Зловонное облако","Stinking Cloud",obscure,BOTH,20,"Зону, ветер, спасброски и последствия ведёт ГМ."),
+  C("hunger-of-hadar","Голод Хадара","Hunger of Hadar",danger,BOTH,20,"Полный эффект темноты, местности и урона ведёт ГМ."),
+  C("cloudkill","Смертельное облако","Cloudkill",danger,BOTH,20,"ГМ двигает облако и применяет урон по правилам выбранной редакции."),
+  C("insect-plague","Нашествие насекомых","Insect Plague",danger,BOTH,20,"Разметка роя; спасброски, обзор и сложная местность вручную."),
+  C("incendiary-cloud","Огненное облако","Incendiary Cloud",danger,BOTH,20,"ГМ двигает облако, учитывает видимость и урон."),
+  C("storm-of-vengeance","Буря возмездия","Storm of Vengeance",danger,BOTH,300,"ГМ ведёт меняющиеся по раундам эффекты."),
+  C("sleet-storm-2014","Метель • 2014","Sleet Storm",terrain,OLD,40,"Площадь цилиндра; видимость, падение и концентрацию ведёт ГМ."),
+  C("sleet-storm-2024","Метель • 2024","Sleet Storm",terrain,NEW,20,"Площадь цилиндра; видимость, падение и концентрацию ведёт ГМ."),
+  R("evards-black-tentacles","Чёрные щупальца Эварда","Evard's Black Tentacles",terrain,BOTH,20,20,"Сложная местность, урон и удержание вручную."),
+  C("ice-storm","Ледяная буря","Ice Storm",terrain,BOTH,20,"Оставшийся лёд, не первоначальный удар; истечение вручную."),
+  R("control-water","Управление водой","Control Water",terrain,BOTH,100,100,"Разметка максимальной области; отдельные режимы воды вручную."),
+  R("move-earth","Перемещение земли","Move Earth",terrain,BOTH,40,40,"Площадь работы с грунтом, не мгновенная смена рельефа."),
+  C("earthquake","Землетрясение","Earthquake",terrain,BOTH,100,"Трещины, разрушения и спасброски вручную."),
+  R("cloud-of-daggers","Облако кинжалов","Cloud of Daggers",danger,BOTH,5,5,"Квадрат основания куба; время урона и перемещение вручную."),
+  C("flaming-sphere","Пылающий шар","Flaming Sphere",danger,BOTH,7.5,"Область конца хода: 5 фт от края шара диаметром 5 фт. Сам шар, таран, свет и урон вручную."),
+  C("moonbeam","Лунный луч","Moonbeam",danger,BOTH,5,"Площадь луча; перестановка, урон и облик вручную."),
+  C("call-lightning","Призыв молнии","Call Lightning",danger,BOTH,60,"Контур облака, а не зоны конкретного удара."),
+  C("guardian-of-faith","Страж веры","Guardian of Faith",danger,BOTH,10,"Расстояние от стража; размер его места, цели и остаток урона ведёт ГМ."),
+  L("wall-of-fire","Огненная стена • линия","Wall of Fire",wall,BOTH,1,60,"Физическая полоса стены, не горячая сторона. Видимость и урон вручную."),
+  O("wall-of-fire-ring","Огненная стена • кольцо","Wall of Fire",wall,BOTH,10,1,"Кольцо диаметром до 20 фт. Сторону жара, видимость и урон ведёт ГМ."),
+  R("wall-of-force","Силовая стена • панель","Wall of Force",wall,BOTH,10,10,"Площадка одной панели; размещение остальных панелей и барьер вручную."),
+  C("wall-of-force-dome","Силовая стена • купол","Wall of Force",wall,BOTH,10,"Доступный максимум радиуса полусферы или сферы; блокировка вручную."),
+  R("wall-of-stone","Каменная стена • 1 панель","Wall of Stone",wall,BOTH,10,10,"Габариты панели 10 × 10; это размер поверхности, не толщина на плане. Барьер вручную."),
+  R("wall-of-ice","Ледяная стена • панель","Wall of Ice",wall,BOTH,10,10,"Габариты панели; раскладка, урон и проломы вручную."),
+  C("wall-of-ice-dome","Ледяная стена • купол","Wall of Ice",wall,BOTH,10,"План полусферы или сферы; урон, лёд и проломы вручную."),
+  L("wall-of-thorns","Стена шипов • линия","Wall of Thorns",wall,BOTH,5,60,"Толщина и максимальная длина; движение и урон вручную."),
+  O("wall-of-thorns-ring","Стена шипов • кольцо","Wall of Thorns",wall,BOTH,10,5,"Кольцевая форма; движение и урон вручную."),
+  L("blade-barrier","Барьер клинков • линия","Blade Barrier",wall,BOTH,5,100,"Прямая форма; укрытие, сложная местность и урон вручную."),
+  O("blade-barrier-ring","Барьер клинков • кольцо","Blade Barrier",wall,BOTH,30,5,"Кольцо диаметром до 60 фт; укрытие и урон вручную."),
+  L("prismatic-wall","Радужная стена • линия","Prismatic Wall",wall,BOTH,1,90,"Прямая стена; слои, ослепление и спасброски вручную."),
+  C("prismatic-wall-sphere","Радужная стена • сфера","Prismatic Wall",wall,BOTH,15,"План сферы диаметром до 30 фт; слои и эффекты вручную."),
+  R("forcecage-bars","Силовая клетка • решётка","Forcecage",wall,BOTH,20,20,"Максимальная форма клетки с прутьями; запирание и спасброски вручную."),
+  R("forcecage-box","Силовая клетка • короб","Forcecage",wall,BOTH,10,10,"Сплошной короб; маска и блокировка эффектов вручную."),
+  C("antilife-shell","Преграда жизни","Antilife Shell",aura,BOTH,10,"Разметка вокруг заклинателя; перемещение и исключения вручную."),
+  C("globe-of-invulnerability","Сфера неуязвимости","Globe of Invulnerability",ward,BOTH,10,"Подавление заклинаний зависит от ячейки; вручную."),
+  C("antimagic-field","Антимагическое поле","Antimagic Field",aura,BOTH,10,"Разметка вокруг заклинателя; подавление магии вручную."),
+  C("spirit-guardians","Духовные стражи","Spirit Guardians",aura,BOTH,15,"Отметка ауры; передвижение, цели и срабатывания редакций вручную."),
+  C("crusaders-mantle","Мантия крестоносца","Crusader's Mantle",aura,BOTH,30,"Разметка ауры; прибавка к урону вручную."),
+  C("aura-of-vitality","Аура живучести","Aura of Vitality",aura,BOTH,30,"Зона возможного лечения; цель и время лечения вручную."),
+  C("aura-of-life","Аура жизни","Aura of Life",aura,BOTH,30,"Разметка ауры; сопротивления и восстановление вручную."),
+  C("aura-of-purity","Аура чистоты","Aura of Purity",aura,BOTH,30,"Разметка ауры; защиты и бонусы к спасброскам вручную."),
+  C("holy-aura","Святая аура","Holy Aura",aura,BOTH,30,"Отметка выбора целей при касте; не выдаёт эффект при входе."),
+  C("conjure-minor-elementals-2024","Призыв малых элементалей • 2024","Conjure Minor Elementals",aura,NEW,15,"В старой версии призывались существа; здесь разметка эманации."),
+  C("conjure-woodland-beings-2024","Призыв лесных существ • 2024","Conjure Woodland Beings",aura,NEW,10,"Разметка эманации 2024; урон и перемещение вручную."),
+  R("conjure-elemental-2024","Призыв элементаля • 2024","Conjure Elemental",danger,NEW,10,10,"Разметка основания зоны духа; вход, остановку и урон ведёт ГМ."),
+  C("conjure-celestial-2024","Призыв небожителя • 2024","Conjure Celestial",danger,NEW,10,"Разметка основания луча; выбор урона или лечения и перемещение вручную."),
+  R("alarm","Сигнализация","Alarm",ward,BOTH,20,20,"Площадь максимального куба; сигнал и исключённых существ ведёт ГМ."),
+  C("magic-circle","Магический круг","Magic Circle",ward,BOTH,10,"Типы существ, направление защиты и ограничения вручную."),
+  C("glyph-of-warding","Охранная руна","Glyph of Warding",ward,BOTH,20,"Зона взрывной руны; это не автоматически установленная дистанция обнаружения."),
+  C("symbol","Символ","Symbol",ward,BOTH,60,"Отметка области активированного символа; секретность и триггер вручную."),
+  C("hallow","Освящение","Hallow",ward,BOTH,60,"Максимальный радиус; типы существ и особый эффект вручную."),
+  R("forbiddance","Запрет","Forbiddance",ward,BOTH,null,null,"Введи фактическую ширину и длину; общая площадь и особые условия вручную."),
+  R("private-sanctum","Личное святилище Морденкайнена","Mordenkainen's Private Sanctum",ward,BOTH,null,null,"Выбери фактический размер; ограничения не применяются автоматически."),
+  R("guards-and-wards","Стражи и обереги","Guards and Wards",ward,BOTH,null,null,"Отметка отдельных участков; виды защит по участкам вручную."),
+  C("tiny-hut","Крошечная хижина Леомунда","Leomund's Tiny Hut",ward,BOTH,10,"Контур купола; проход, укрытие и климат вручную."),
+  C("faithful-hound","Верный пёс Морденкайнена","Mordenkainen's Faithful Hound",ward,BOTH,5,"Дистанция атаки пса; сигналы и атаки вручную."),
+  R("hallucinatory-terrain","Иллюзорная местность","Hallucinatory Terrain",ward,BOTH,150,150,"Зона возможной иллюзии; изображение, видимость и проверка вручную."),
+  R("mirage-arcane","Магический мираж","Mirage Arcane",ward,BOTH,null,null,"Введи фактические границы; не меняет карту автоматически."),
+  C("daylight","Дневной свет","Daylight",obscure,BOTH,60,"Отметка яркого света; источник и тусклый ореол вручную."),
+  C("continual-flame","Вечное пламя","Continual Flame",obscure,BOTH,20,"Зона яркого света как у факела; реальный свет вручную."),
+  C("light","Свет","Light",obscure,BOTH,20,"Зона яркого света; исходный предмет и тусклый ореол вручную."),
+  C("dancing-lights","Пляшущие огоньки","Dancing Lights",obscure,BOTH,10,"Тусклый свет одного огонька; при необходимости поставь до четырёх зон."),
+  R("create-bonfire","Сотворение костра","Create Bonfire",danger,X,5,5,"Основание куба; свет, концентрация и урон вручную."),
+  C("warding-wind","Защитный ветер","Warding Wind",aura,X,10,"Разметка вокруг заклинателя; звук, снаряды и местность вручную."),
+  C("dust-devil","Пылевой вихрь","Dust Devil",danger,X,10,"Граница защитных бросков рядом с вихрем; центр и эффекты вручную."),
+  R("erupting-earth","Вздымающаяся земля","Erupting Earth",terrain,X,20,20,"Оставшаяся после каста сложная местность; исходный урон отдельно."),
+  L("wall-of-sand","Песчаная стена","Wall of Sand",wall,X,10,30,"Контур; движение и видимость вручную."),
+  L("wall-of-water","Водяная стена • линия","Wall of Water",wall,X,1,30,"Полоса воды; движение, снаряды и ледяные участки вручную."),
+  O("wall-of-water-ring","Водяная стена • кольцо","Wall of Water",wall,X,10,1,"Кольцо до 20 фт диаметром; свойства стены вручную."),
+  C("storm-sphere","Сфера бури","Storm Sphere",danger,X,20,"Отметка вихря; атаки, урон и местность вручную."),
+  C("watery-sphere","Водяная сфера","Watery Sphere",danger,X,5,"ГМ двигает сферу и ведёт спасброски и удержание."),
+  C("sickening-radiance","Болезненное сияние","Sickening Radiance",danger,X,30,"Урон, истощение и обнаружение невидимых ведёт ГМ."),
+  C("dawn","Рассвет","Dawn",danger,X,30,"Площадь цилиндра; свет, урон и перемещение вручную."),
+  L("wall-of-light","Стена света","Wall of Light",wall,X,5,60,"Прямая стена; свет, ослепление, урон и луч вручную."),
+  R("control-winds","Управление ветром","Control Winds",terrain,X,100,100,"Площадь куба; направление и эффекты ветра вручную."),
+  C("maelstrom","Водоворот","Maelstrom",danger,X,30,"Урон, притягивание и вода вручную."),
+  R("transmute-rock","Преобразование камня","Transmute Rock",terrain,X,40,40,"Максимальная площадь куба; фактические границы, вязкость и удержание вручную."),
+  C("investiture-of-ice","Облачение льда","Investiture of Ice",aura,X,10,"Отметка сложной местности вокруг заклинателя; не шаблон атаки."),
+  C("whirlwind","Вихрь","Whirlwind",danger,X,5,"Площадь цилиндра; перемещение, урон и удержание вручную."),
+  R("druid-grove","Роща друида","Druid Grove",ward,X,null,null,"Введи фактический размер; участки тумана, растений и стражей вручную."),
+  R("temple-of-the-gods","Храм богов","Temple of the Gods",ward,X,null,null,"Введи фактический размер храма; правила входа и бонусы вручную."),
+  C("spirit-shroud","Покров духов","Spirit Shroud",aura,T,10,"Отметка области; замедление и дополнительный урон вручную."),
+  R("nathairs-mischief","Проказы Натэйра","Nathair's Mischief",danger,F,20,20,"Куб на плане; случайный эффект каждого раунда вручную."),
+  C("speak-with-plants","Разговор с растениями","Speak with Plants",terrain,BOTH,30,"Разметка области растений; свойства местности и общение вручную."),
+  C("jallarzis-storm-of-radiance","Сияющая буря Джалларзи","Jallarzi's Storm of Radiance",danger,NEW,10,"Площадь цилиндра; урон, ослепление, оглушение и ограничения вручную."),
+  C("yolandes-regal-presence","Царственное присутствие Иоланды","Yolande's Regal Presence",aura,NEW,10,"Разметка подвижной эманации; выбранные цели и эффекты вручную."),
+  R("conjure-animals-2024","Призыв животных • 2024","Conjure Animals",danger,NEW,null,null,"Введи габарит стаи и 10-футовой окрестности; перемещение и урон вручную."),
+  C("doomtide","Doomtide","Doomtide",danger,"2024 • Heroes of Faerûn",20,"Магическая тьма и спасброски вручную; ритуал круга не увеличивает этот радиус."),
+  C("spellfire-storm","Spellfire Storm","Spellfire Storm",danger,"2024 • Heroes of Faerûn",20,"Площадь цилиндра; урон и помехи колдовству вручную.")
+]);

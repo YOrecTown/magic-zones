@@ -11,3 +11,4 @@
 
 .mz-swatch{flex:0 0 11px;width:11px;height:11px;border:1px solid #fff9;border-radius:50%}
 .mz-panel button.mz-primary{font-weight:600}
+.mz-manager{max-height:min(65vh,560px);overflow:auto}.mz-preset-list{max-height:min(43vh,375px);overflow:auto}.mz-preset-list .mz-row{border-top:1px solid #87988755;padding-top:7px}.mz-preset-list p{flex:1 1 270px;margin:0}

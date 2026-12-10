@@ -1,6 +1,13 @@
 import assert from "node:assert/strict";
+import {readFile} from "node:fs/promises";
 import {resolve} from "node:path";
 import {pathToFileURL} from "node:url";
+const root=resolve(process.argv[2]);
+const manifest=JSON.parse(await readFile(resolve(root,"module.json"),"utf8"));
+const serverTypes=new Set(Object.keys(manifest.documentTypes?.RegionBehavior??{}).map(key=>manifest.id+"."+key));
+const saving=await import(pathToFileURL(resolve(root,"scripts/ground-spells.mjs")).href);
+const terrain=await import(pathToFileURL(resolve(root,"scripts/token-terrain.mjs")).href);
+for(const type of [saving.GREASE_BEHAVIOR,terrain.TERRAIN_TYPE])assert.ok(serverTypes.has(type),"Server type missing from module manifest: "+type);
 const hooks = new Map();
 globalThis.Hooks = { on: (name, callback) => hooks.set(name, callback), once: (name, callback) => hooks.set(name, callback) };
 await import(pathToFileURL(resolve(process.argv[2], "scripts/main.mjs")).href);

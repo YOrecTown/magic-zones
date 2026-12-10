@@ -25,7 +25,7 @@ test("Grease creates a region, requests three correct saves, hides hidden target
     this.regions.push(r);return [r];
   },async deleteEmbeddedDocuments(type,ids){assert.equal(type,"Region");removed.push(...ids);}};
   globalThis.game={system:{id:"dnd5e"},user:gm,users,scenes:[scene],time:{worldTime:0}};
-  globalThis.CONST={REGION_EVENTS:{TOKEN_MOVE_IN:"tokenMoveIn",TOKEN_TURN_END:"tokenTurnEnd"},
+  globalThis.CONST={REGION_EVENTS:{TOKEN_MOVE_IN:"tokenMoveIn",TOKEN_TURN_START:"tokenTurnStart",TOKEN_TURN_END:"tokenTurnEnd"},
     REGION_VISIBILITY:{ALWAYS:2},DOCUMENT_OWNERSHIP_LEVELS:{OWNER:3}};
   globalThis.CONFIG={RegionBehavior:{dataModels:{}}};
   globalThis.foundry={data:{regionBehaviors:{RegionBehaviorType:class{}}},
@@ -34,7 +34,7 @@ test("Grease creates a region, requests three correct saves, hides hidden target
   registerSavingZone();
   const region=await createGrease(scene,ctx,p,{edition:2024,dc:15});
   const events=CONFIG.RegionBehavior.dataModels[GREASE_BEHAVIOR].events;
-  assert.deepEqual(Object.keys(events),["tokenMoveIn","tokenTurnEnd"]);
+  assert.deepEqual(Object.keys(events),["tokenMoveIn","tokenTurnStart","tokenTurnEnd"]);
   await events.tokenMoveIn.call({region},{data:{token}});
   await events.tokenTurnEnd.call({region},{data:{token:{...token,hidden:true}}});
   assert.equal(messages.length,3);
@@ -47,4 +47,20 @@ test("Grease creates a region, requests three correct saves, hides hidden target
   assert.equal(messages.length,3);
   await expireGrease();
   assert.deepEqual(removed,["grease"]);
+});
+
+test("batch ground spells preserve edition, height, shape, save and movement distinctions",()=>{
+  const base={dc:14,now:0,edition:2024};
+  assert.throws(()=>greaseData(ctx,p,{...base,preset:"entangle"},{ALWAYS:2}));
+  const entangle=greaseData(ctx,p,{...base,preset:"entangle",casterId:"source"},{ALWAYS:2});
+  assert.equal(entangle.shapes[0].width,400);
+  assert.equal(entangle.flags["magic-zones"].zone.casterId,"source");
+  const web=greaseData(ctx,p,{...base,preset:"web",surfaceWeb:true},{ALWAYS:2});
+  assert.equal(web.elevation.top,15);
+  assert.equal(web.flags["magic-zones"].zone.expiresAt,3600);
+  const spikes=greaseData(ctx,p,{...base,preset:"spike-growth",dc:null},{ALWAYS:2});
+  assert.equal(spikes.shapes[0].radius,400);assert.equal(spikes.behaviors.length,1);
+  const flame=greaseData(ctx,p,{...base,edition:2014,preset:"create-bonfire",tier:2},{ALWAYS:2});
+  assert.equal(flame.behaviors[0].type,GREASE_BEHAVIOR);assert.equal(flame.behaviors.length,1);
+  assert.equal(flame.flags["magic-zones"].zone.tier,2);
 });

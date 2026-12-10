@@ -10,10 +10,10 @@ class Element extends EventTarget {
   setAttribute(){}
   get lastChild(){return this.children.at(-1);}
 }
-test("find only functional presets by either language",()=>{
-  assert.deepEqual(findPresets(" PLANT "),[PLANT_GROWTH]);
-  assert.deepEqual(findPresets("растений"),[PLANT_GROWTH]);
-  assert.deepEqual(findPresets("moonbeam"),[]);
+test("find supported spells and correctly identify manual-only templates",()=>{
+  assert.equal(findPresets(" PLANT ")[0],PLANT_GROWTH);
+  assert.ok(findPresets("растений").includes(PLANT_GROWTH));
+  assert.equal(findPresets("moonbeam")[0].automation,"manual");
 });
 test("one token toolbar button leads to zone list and a searchable preset inbox for GM only",async()=>{
   const hooks=new Map();
@@ -24,7 +24,7 @@ test("one token toolbar button leads to zone list and a searchable preset inbox 
   globalThis.CONST={DOCUMENT_OWNERSHIP_LEVELS:{OWNER:3}};
   const body=new Element("body");
   const walk=(e)=>[e,...e.children.flatMap(walk)];
-  globalThis.document={body,createElement:n=>new Element(n),querySelector:q=>walk(body).find(e=>e.className?.split(" ").includes(q.slice(1)))};
+  globalThis.document={body,createElement:n=>new Element(n),createTextNode:t=>Object.assign(new Element("#text"),{textContent:t}),querySelector:q=>walk(body).find(e=>e.className?.split(" ").includes(q.slice(1)))};
   globalThis.ui={notifications:{error:assert.fail,warn:assert.fail}};
   await import("../scripts/main.mjs");
   const controls={tokens:{tools:{}}};hooks.get("getSceneControlButtons")(controls);
@@ -35,7 +35,7 @@ test("one token toolbar button leads to zone list and a searchable preset inbox 
   await open();assert.equal(find("Рост растений"),undefined);
   await click("Новая зона");assert.ok(find("Рост растений"));assert.ok(find("Разместить самому"));assert.ok(find("Передать игроку"));
   const search=walk(body).find(e=>e.tag==="input");
-  search.value="moonbeam";search.dispatchEvent(new Event("input"));
+  search.value="невозможный запрос";search.dispatchEvent(new Event("input"));
   assert.equal(find("Рост растений"),undefined);assert.ok(find("Нет готовых пресетов по этому запросу."));
   await click("Закрыть");game.user.isGM=false;await open();
   assert.equal(find("Новая зона"),undefined);

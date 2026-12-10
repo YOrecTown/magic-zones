@@ -1,5 +1,7 @@
 // Rules profiles; not yet connected to Foundry Region events.
 const profiles={
+  "create-bonfire":{2014:["cast","enter-first","end"]},
+  entangle:{2014:["cast"],2024:["cast"]},
   grease:{2014:["cast","enter","end"],2024:["cast","enter","end"]},
   web:{2014:["enter-first","start"],2024:["enter-first","start"]},
   moonbeam:{2014:["enter-first","start"],2024:["cast","enter","end","swept"]},
