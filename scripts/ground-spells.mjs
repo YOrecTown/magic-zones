@@ -189,9 +189,9 @@ export async function resolveZoneCard(message,skip=false,half=false) {
     }else if((f.kind==="auraDamage"&&Number.isInteger(f.dice)&&f.dice>=3&&f.dice<=10&&["radiant","necrotic","force"].includes(f.damageType)||f.kind==="wallFireDamage"&&Number.isInteger(f.dice)&&f.dice>=5&&f.dice<=10&&f.damageType==="fire")){
       if(typeof actor.applyDamage!=="function"||!actor.system?.attributes?.hp)throw Error("D&D 5e не может применить урон к этому актёру.");
       const roll=await new Roll(f.dice+"d8").evaluate();
-      const total=half?Math.floor(roll.total/2):roll.total;
+      const total=half&&f.fail?Math.floor(roll.total/2):roll.total;
       await actor.applyDamage([{value:total,type:f.damageType}]);
-      summary=(half?"Успех, половина: ":"Провал, полный урон: ")+total+" ("+roll.formula+").";
+      summary=(f.fail?(half?"Успех, половина: ":"Провал, полный урон: "):"Урон: ")+total+" ("+roll.formula+").";
     }else if(f.kind==="condition"&&["restrained","prone"].includes(f.status)){
       if(actor.system?.traits?.ci?.value?.has?.(f.status)){summary="Иммунитет к состоянию.";}
       else if(f.status==="prone"){
@@ -218,7 +218,7 @@ export function renderZoneCard(message,html){
   if(!f||!root)return;
   const label=document.createElement("p"), done=message.getFlag(ID,"resolved");
   if(done){label.textContent=done;root.append(label);return;}
-  for(const [text,skip,half] of [[f.fail?"Провал: применить":"Применить урон",false,false],...(["auraDamage","wallFireDamage"].includes(f.kind)?[["Успех: половина",false,true]]:[]),["Пропустить",true,false]]){
+  for(const [text,skip,half] of [[f.fail?"Провал: применить":"Применить урон",false,false],...(f.fail&&["auraDamage","wallFireDamage"].includes(f.kind)?[["Успех: половина",false,true]]:[]),["Пропустить",true,false]]){
     const button=document.createElement("button");button.type="button";button.textContent=text;
     button.addEventListener("click",async()=>{
       button.disabled=true;

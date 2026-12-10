@@ -1,4 +1,4 @@
-import {isWallPreset,createSpellWall,cleanupSpellWall,expireSpellWalls} from "./spell-walls.mjs";
+import {isWallPreset,createSpellWall,cleanupSpellWall,expireSpellWalls,registerFireHeat,handleFireWallMovement,syncFireHeat,checkFireEnd,fireHeatShapes} from "./spell-walls.mjs";
 import {AURAS,auraTip,makeAura,suggestedAuraDC,registerAuras,cleanupAura,expireAuras,auraBoundary,primeAuraSources,describeAura,trackAuraTarget,healAura} from "./auras.mjs";
 import {isSensePreset,sensesShape,createSenses,registerSenses,cleanupSenses,expireSenses} from "./zone-senses.mjs";
 import {sanitizeDraft,canSubmit,newestDraft,zoneAppearance,squareGrid,repositionRegion,suppressRegionPreview,TTL} from "./geometry.mjs";
@@ -245,7 +245,7 @@ async function startManual(preset){
   const node=document.createElement("div");node.className="mz-dialog";
   const spellWall=isWallPreset(preset.id),fire=preset.id.startsWith("wall-of-fire"),caster=canvas.tokens?.controlled?.[0]?.document;
   const tip=document.createElement("p");
-  tip.textContent=spellWall?(fire?"Сл Ловкости при появлении; вход, горячую сторону и конец хода пока ведёт ГМ.":"Сложная местность внутри стены. Снаряды, огонь и замерзание ведёт ГМ."):
+  tip.textContent=spellWall?(fire?"Сл Ловкости только при появлении. На первом входе в саму стену и в конце хода в стене или на горячей стороне урон предлагается без спасброска.":"Сложная местность внутри стены. Снаряды, огонь и замерзание ведёт ГМ."):
     "Только разметка области. "+preset.summary;node.append(tip);
   const label=(title,field)=>{
     const l=document.createElement("label");l.textContent=title;l.append(field);node.append(l);return field;
@@ -276,6 +276,10 @@ async function startManual(preset){
       const actor=canvas.tokens?.controlled?.[0]?.document?.actor;
       number("dc","Сл Ловкости (пусто — без карточки)",actor?suggestedAuraDC(actor,actor.spellcastingAbility):null,1);
       number("tier","Ячейка заклинания",4,4);
+      if(preset.shape==="ring")dropdown("heatSide","Горячая сторона",[
+        ["inside","Внутри кольца"],["outside","Снаружи кольца"]],"inside");
+      else dropdown("heatSide","Горячая сторона (поворачивается со стеной)",[
+        ["positive","При 0° — справа"],["negative","При 0° — слева"]],"positive");
       const check=document.createElement("input");check.name="obscure";check.type="checkbox";
       check.setAttribute("checked","");
       label("Закрыть обзор через стену на всём уровне (2D)",check);
@@ -287,7 +291,7 @@ async function startManual(preset){
       const f=button.form.elements;return {shape:f.shape?.value??preset.shape,size:f.size.valueAsNumber,depth:f.depth.valueAsNumber,
                 angle:f.angle.valueAsNumber||0,edition:Number(f.edition?.value??editions[0])||null,
         floor:f.floor?.valueAsNumber,height:f.height?.valueAsNumber,dc:Number.isFinite(f.dc?.valueAsNumber)?f.dc.valueAsNumber:null,
-        tier:f.tier?.valueAsNumber,obscure:f.obscure?.checked??false,casterId:caster?.id??null};
+        tier:f.tier?.valueAsNumber,obscure:f.obscure?.checked??false,casterId:caster?.id??null,heatSide:f.heatSide?.value};
     }}
   });
   if(!result)return;
@@ -295,7 +299,8 @@ async function startManual(preset){
   if(!displayShapes(ctx,result,{x:ctx.bounds.x,y:ctx.bounds.y}).length){
     warn("Проверь размеры шаблона. Для кольца толщина меньше радиуса, для конуса угол меньше 180°.");manager(true,"create");return;
   }
-  editOnMap(ctx,null,{title:presetLabel(preset),shapeAt:p=>displayShapes(ctx,result,p),
+    editOnMap(ctx,null,{title:presetLabel(preset)+(fire?" · жар пунктиром":""),
+    shapeAt:p=>displayShapes(ctx,result,p),extraPreview:fire?shapes=>fireHeatShapes(shapes,result.heatSide,convert(10)*ctx.distancePixels):null,
     onCancel:()=>manager(true,"create"),
     onSave:async shapes=>{
       const scene=game.scenes.get(ctx.sceneId);
@@ -639,6 +644,13 @@ function manager(force=false,view="active"){
         btn(r,"Редактировать",async()=>{panelClose();await startCustom(region);});
         btn(r,"Снять",async()=>{panelClose();await removeZone(region);});continue;
       }
+      if(s.heatSide)btn(r,"Конец хода выбранных",async()=>{
+        const selected=canvas.tokens?.controlled??[];
+        if(!selected.length){warn("Сначала выдели токен на карте.");return;}
+        let sent=0;
+        for(const t of selected)if(await checkFireEnd(region,t.document))sent++;
+        if(!sent)warn("Нет новых карточек: проверь высоту и горячую сторону. За тот же ход повторно не применяется.");
+      });
       if(s.aura){
         btn(r,"Кто в ауре",()=>describeAura(region));
         if(s.preset==="aura-of-vitality")btn(r,"Лечить выбранного · 2к6",async()=>{
@@ -663,13 +675,13 @@ function manager(force=false,view="active"){
   mountManager(panel,header);
 }
 
-Hooks.once("init",()=>{registerTokenTerrain();registerSavingZone();registerAuras();registerSenses();});
+Hooks.once("init",()=>{registerTokenTerrain();registerSavingZone();registerAuras();registerSenses();registerFireHeat();});
 Hooks.once("ready",run(async()=>{await Promise.all([expireGrease(),expireSenses(),expireAuras(),expireSpellWalls()]);await primeAuraSources();}));
 Hooks.on("updateWorldTime",run(()=>Promise.all([expireGrease(),expireSenses(),expireAuras(),expireSpellWalls()])));
-Hooks.on("moveToken",run(async(t,m)=>{trackAuraTarget(t);await handleSpikeMovement(t,m);}));
+Hooks.on("moveToken",run(async(t,m)=>{trackAuraTarget(t);await Promise.all([handleSpikeMovement(t,m),handleFireWallMovement(t,m)]);}));
 Hooks.on("renderChatMessageHTML",renderZoneCard);
 Hooks.on("deleteRegion",run(r=>Promise.all([clearZoneConditions(r),cleanupAura(r),cleanupSenses(r),cleanupSpellWall(r)])));
-Hooks.on("updateRegion",run(auraBoundary));
+Hooks.on("updateRegion",run((r,c)=>Promise.all([auraBoundary(r,c),syncFireHeat(r,c)])));
 Hooks.on("deleteActiveEffect",run(e=>Promise.all([expireAuras(e),expireSenses(),expireSpellWalls()])));
 Hooks.on("updateActiveEffect",run(()=>Promise.all([expireAuras(),expireSenses(),expireSpellWalls()])));
 Hooks.on("deleteToken",run(()=>Promise.all([expireAuras(),expireSenses(),expireSpellWalls()])));

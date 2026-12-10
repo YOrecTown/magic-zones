@@ -13,7 +13,7 @@ function drawShape(parent,s,attrs={}) {
   if(s.type==="polygon") return svg("polygon",{points:s.points.join(" "),...attrs},parent);
 }
 export function disposeEditor() { document.querySelector(".mz-editor")?.dispatchEvent(new Event("mz-close")); }
-export function editOnMap(context,existing,{onSave,onCancel,onClose,delegated=false,moving=false,shapeAt=null,title="Рост растений"}={}) {
+export function editOnMap(context,existing,{onSave,onCancel,onClose,delegated=false,moving=false,shapeAt=null,extraPreview=null,title="Рост растений"}={}) {
   disposeEditor();
   const view=canvas.app.canvas ?? canvas.app.view;
   if (!view?.getBoundingClientRect || !canvas.stage) throw Error("Нет доступа к карте.");
@@ -60,6 +60,9 @@ export function editOnMap(context,existing,{onSave,onCancel,onClose,delegated=fa
     const visibleHoles=stage==="center"?(floated?.slice(1)??[]):holes;
     if(shapeAt&&shape){
       const shapes=Array.isArray(shape)?shape:[shape];
+      for(const s of extraPreview?.(shapes)??[])drawShape(root,s,{
+        fill:"none",stroke:"#ff6b36","stroke-width":3,"stroke-dasharray":"7 4","vector-effect":"non-scaling-stroke"
+      });
       const defs=svg("defs",{},root), mask=svg("mask",{id:maskId,maskUnits:"userSpaceOnUse",
         x:context.bounds.x-context.bounds.width,y:context.bounds.y-context.bounds.height,
         width:3*context.bounds.width,height:3*context.bounds.height},defs);

@@ -9,7 +9,8 @@ const saving=await import(pathToFileURL(resolve(root,"scripts/ground-spells.mjs"
 const terrain=await import(pathToFileURL(resolve(root,"scripts/token-terrain.mjs")).href);
 const aura=await import(pathToFileURL(resolve(root,"scripts/auras.mjs")).href);
 const senses=await import(pathToFileURL(resolve(root,"scripts/zone-senses.mjs")).href);
-for(const type of [saving.GREASE_BEHAVIOR,terrain.TERRAIN_TYPE,aura.AURA_BEHAVIOR,senses.SENSES_BEHAVIOR])assert.ok(serverTypes.has(type),"Server type missing from module manifest: "+type);
+const spellWalls=await import(pathToFileURL(resolve(root,"scripts/spell-walls.mjs")).href);
+for(const type of [saving.GREASE_BEHAVIOR,terrain.TERRAIN_TYPE,aura.AURA_BEHAVIOR,senses.SENSES_BEHAVIOR,spellWalls.FIRE_HEAT_BEHAVIOR])assert.ok(serverTypes.has(type),"Server type missing from module manifest: "+type);
 const hooks = new Map();
 globalThis.Hooks = { on: (name, callback) => hooks.set(name, callback), once: (name, callback) => hooks.set(name, callback) };
 await import(pathToFileURL(resolve(process.argv[2], "scripts/main.mjs")).href);
