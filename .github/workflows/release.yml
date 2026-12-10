@@ -12,6 +12,10 @@ jobs:
       - run: node --test tests/*.test.mjs
       - name: Build and verify manifest
         run: python3 tools/package.py "${GITHUB_REF_NAME}"
+      - name: Verify the bundled toolbar loads
+        run: |
+          unzip -q dist/magic-zones.zip -d dist/smoke
+          node tools/smoke-package.mjs dist/smoke
       - name: Publish new release
         env:
           GH_TOKEN: ${{ github.token }}
