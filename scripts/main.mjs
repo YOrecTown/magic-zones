@@ -53,6 +53,7 @@ async function commit(ctx,raw,target) {
 
 function localSceneEdit(target,{moving=false}={}) {
   const ctx=context(); if(!ctx)return;
+  ctx.allowOverhang=true;
   editorGrant=null;
   disposeEditor();
   const restore=suppressRegionPreview(target?.object);
@@ -60,6 +61,7 @@ function localSceneEdit(target,{moving=false}={}) {
     editOnMap(ctx,target?.toObject().shapes,{
       moving,
       onClose:restore,
+      onCancel:()=>{if(target)info("Изменения отменены. Исходная зона и проходы сохранены.");manager(true);},
       onSave:async shapes=>{const r=await commit(ctx,shapes,target?.id);info((moving?"Перенесено: ":"Сохранено: ")+r.name);}
     });
   } catch(e){restore();throw e;}
@@ -100,6 +102,7 @@ function startDraft(region) {
   if(!ctx||region.parent?.id!==ctx.sceneId||d?.levelId!==ctx.levelId){warn("Открой сцену и уровень, на котором выдано размещение.");return}
   if(d?.type!=="draft"||d.player!==game.user.id||now()>=d.expires||!region.testUserPermission(game.user,owner())){warn("Это размещение больше недоступно. Попроси мастера выдать его снова.");return;}
   if(editorGrant===region.id&&document.querySelector(".mz-editor"))return;
+  ctx.allowOverhang=!!d.editing;
   const initial=sanitizeDraft(region.toObject().shapes,ctx);
   editorGrant=region.id;
   try { editOnMap(ctx,initial,{
@@ -137,6 +140,7 @@ async function grantTo(user,target) {
   }]);
   if(!draft)throw Error("Не удалось создать черновик.");
   const id=draft.id;
+  ctx.allowOverhang=!!target;
   grants.set(id,{userId:user.id,ctx,expires,nonce,target:target?.id,busy:false});
   setTimeout(()=>run(async()=>{
     const g=grants.get(id);
@@ -210,7 +214,7 @@ async function chooseExemptTokens(region) {
 }
 
 async function removeZone(region) {
-  if(await D().confirm({window:{title:"Снять «Рост растений»?"},content:"<p>Удалятся эта зона и её эффект движения.</p>",rejectClose:false}))
+  if(await D().confirm({window:{title:"Удалить эту зону?"},content:"<p>Зона, все её проходы и эффект движения будут удалены.</p>",yes:{label:"Удалить зону"},no:{label:"Оставить зону",default:true},rejectClose:false,modal:true}))
     await region.delete();
 }
 async function revoke(region){

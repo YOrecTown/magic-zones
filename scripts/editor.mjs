@@ -19,7 +19,7 @@ export function editOnMap(context,existing,{onSave,onCancel,onClose,delegated=fa
   if (!view?.getBoundingClientRect || !canvas.stage) throw Error("Нет доступа к карте.");
   let base=existing?.[0] ?? null, holes=(existing??[]).slice(1), hover=null, tool=null, vertices=[], busy=false;
   let anchor=moving&&base?[base,...holes]:null;
-  let stroke=null, undo=[];
+  let stroke=null, undo=[], changed=false, discard=false;
   const painting=()=>tool==="open"||tool==="close";
   let stage=base&&!moving?"holes":"center", closed=false, frame, lastProjection, dirty=true;
   const panel=document.createElement("section"); panel.className="mz-panel mz-editor";
@@ -34,7 +34,12 @@ export function editOnMap(context,existing,{onSave,onCancel,onClose,delegated=fa
     if(closed)return;
     closed=true; scope.abort(); cancelAnimationFrame(frame); panel.remove(); layer.remove(); onClose?.();
   }
-  function cancel(){ if(busy)return; cleanup(); onCancel?.(); }
+  function cancel(){
+    if(busy||closed)return;
+    if(changed&&!discard){discard=true;stroke=null;render();return;}
+    cleanup();onCancel?.();
+  }
+  function keepEditing(){discard=false;render();}
   listen(panel,"mz-close",cleanup);
   function mapPoint(e) {
     const r=view.getBoundingClientRect(), screen=canvas.app.screen ?? canvas.app.renderer.screen;
@@ -50,7 +55,7 @@ export function editOnMap(context,existing,{onSave,onCancel,onClose,delegated=fa
     if(!dirty&&projection===lastProjection)return;
     dirty=false;lastProjection=projection;layer.replaceChildren();
     const root=svg("g",{transform:"matrix("+[(u.x-p.x)*sx,(u.y-p.y)*sy,(v.x-p.x)*sx,(v.y-p.y)*sy,r.left+p.x*sx,r.top+p.y*sy].join(" ")+")"},layer);
-    const floated=stage==="center"&&anchor&&hover?relocateShapes(anchor,hover,context.grid):null;
+    const floated=stage==="center"&&anchor&&hover?relocateShapes(anchor,hover,context.grid,context.bounds):null;
     const shape=stage==="center"?(floated?.[0]??(hover?{type:"circle",...hover,radius:context.radius}:null)):base;
     const visibleHoles=stage==="center"?(floated?.slice(1)??[]):holes;
     if(shape){
@@ -78,7 +83,7 @@ export function editOnMap(context,existing,{onSave,onCancel,onClose,delegated=fa
     stroke.last=p;
     if(result!==holes){
       if(!stroke.changed){undo.push(holes);if(undo.length>24)undo.shift();stroke.changed=true;}
-      holes=result;dirty=true;
+      holes=result;changed=true;dirty=true;
     }
   }
   function undoPassage(){if(undo.length){holes=undo.pop();render();}}
@@ -105,6 +110,13 @@ export function editOnMap(context,existing,{onSave,onCancel,onClose,delegated=fa
       const b=document.createElement("button");b.type="button";b.textContent=label;b.disabled=busy||disabled;
       if(primary)b.classList.add("mz-primary");b.addEventListener("click",fn);row.append(b);
     };
+    if(discard){
+      heading.textContent="Отменить несохранённые изменения?";
+      copy.textContent=existing?.length?"Сохранённая зона и её проходы останутся на прежнем месте.":"Черновик и нарисованные в нём проходы будут потеряны.";
+      btn("Продолжить редактирование",keepEditing,true);
+      btn("Отменить изменения",cancel);
+      return;
+    }
     if(stage==="confirm"){btn("Подтвердить место",()=>{stage="holes";render()},true);btn("Выбрать заново",back);}
     if(stage==="holes"){
       if(tool==="rect")btn("Отменить прямоугольник",back);
@@ -120,36 +132,36 @@ export function editOnMap(context,existing,{onSave,onCancel,onClose,delegated=fa
         btn(delegated?"Подтвердить и отправить":holes.length?"Разместить зону":"Разместить без проходов",save,true);
       }
     }
-    btn("Отмена",cancel);
+    btn(moving?"Отменить перенос":"Отмена",cancel);
   }
   listen(view,"pointermove",e=>{
     hover=mapPoint(e);if(!pointOK(hover,context.bounds))hover=null;
-    if(stroke&&painting()&&!busy&&(e.buttons&1)&&hover){e.stopImmediatePropagation();paint(hover);}
+    if(stroke&&painting()&&!busy&&!discard&&(e.buttons&1)&&hover){e.stopImmediatePropagation();paint(hover);}
     dirty=true;
   },{capture:true});
   listen(view,"pointerleave",()=>{hover=null;dirty=true;if(stroke){stroke=null;render();}});
   listen(window,"pointerup",()=>{if(stroke){stroke=null;render();}},{capture:true});
   listen(window,"pointercancel",()=>{if(stroke){stroke=null;render();}},{capture:true});
   listen(view,"pointerdown",e=>{
-    if(busy||e.button!==0||stage==="confirm"||stage==="holes"&&!tool)return;
+    if(busy||discard||e.button!==0||stage==="confirm"||stage==="holes"&&!tool)return;
     const p=mapPoint(e); if(!pointOK(p,context.bounds))return;
     e.preventDefault();e.stopImmediatePropagation();
     if(painting()){stroke={last:p,changed:false,warned:false};paint(p);return;}
     if(stage==="center"){
       if(anchor){
-        const moved=relocateShapes(anchor,p,context.grid);
+        const moved=relocateShapes(anchor,p,context.grid,context.bounds);
         const clean=sanitizeDraft(moved,context);
-        if(!clean){ui.notifications.warn("Проход выходит за пределы карты. Выбери другое место или убери проход перед переносом.");return;}
+        if(!clean){ui.notifications.warn("Не удалось перенести геометрию проходов. Исходная зона не изменена.");return;}
         [base,...holes]=clean;
       }else base={type:"circle",x:p.x,y:p.y,radius:context.radius,gridBased:false};
-      stage="confirm";
+      changed=true; stage="confirm";
     }
     else if(tool==="rect"){
       if(!vertices.length)vertices=[p];
-      else {const rect=passageFrom(vertices[0],p,context.grid);if(rect.width<1||rect.height<1)return;undo.push(holes);holes=[...holes,rect];tool=null;vertices=[];}
+      else {const rect=passageFrom(vertices[0],p,context.grid);if(rect.width<1||rect.height<1)return;undo.push(holes);holes=[...holes,rect];changed=true;tool=null;vertices=[];}
     }
     render();
   },{capture:true});
-  listen(window,"keydown",e=>{if(e.key==="Escape"&&!busy){e.preventDefault();e.stopImmediatePropagation();if(tool)back();else cancel();}},{capture:true});
+  listen(window,"keydown",e=>{if(e.key==="Escape"){e.preventDefault();e.stopImmediatePropagation();if(busy||e.repeat)return;if(discard)keepEditing();else if(tool)back();else cancel();}},{capture:true});
   render();tick();
 }

@@ -29,3 +29,23 @@ test("снятие старого предпросмотра локальное,
   assert.deepEqual(saved,{shapes:shifted});
   restore();assert.equal(oldObject.renderable,true);
 });
+
+test("перенос через край сохраняет даже полностью вышедшие прямоугольники и старые многоугольники",()=>{
+  const base={type:"circle",x:132,y:120,radius:100,gridBased:false};
+  const rect=passageFrom({x:17,y:20},{x:37,y:65},grid);
+  const polygon={type:"polygon",points:[26,40,44,52,30,63],hole:true};
+  const ctx={bounds,radius:100,grid,allowOverhang:true};
+  const moved=sanitizeDraft(relocateShapes([base,rect,polygon],{x:12,y:15},grid,bounds),ctx);
+  assert.equal(moved[0].x,32);
+  assert.equal(moved[1].x,-92);
+  assert.equal(moved[2].points[0],-74);
+  assert.equal(sanitizeDraft(moved,{...ctx,allowOverhang:false}),null);
+  assert.deepEqual(sanitizeDraft(relocateShapes(moved,base,grid,bounds),ctx),[base,rect,polygon]);
+});
+test("центр не выскакивает за край последней неполной клетки",()=>{
+  const partial={...bounds,width:515,height:515};
+  const zone=[{type:"circle",x:52,y:44,radius:100}];
+  const moved=relocateShapes(zone,{x:522,y:518},grid,partial);
+  assert.equal(moved[0].x,502);assert.equal(moved[0].y,494);
+  assert.ok(sanitizeDraft(moved,{bounds:partial,radius:100,grid}));
+});

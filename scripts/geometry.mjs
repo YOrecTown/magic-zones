@@ -39,11 +39,18 @@ function paddedLimits(bounds,pad) {
   return {x:bounds.x-pad,y:bounds.y-pad,width:bounds.width+2*pad,height:bounds.height+2*pad};
 }
 
-export function relocateShapes(existing,at,grid) {
+export function relocateShapes(existing,at,grid,bounds) {
   if(!existing?.length)return null;
   const [base,...holes]=existing;
   const from=grid?grid.corner(base):base, to=grid?grid.corner(at):at;
-  const dx=to.x-from.x,dy=to.y-from.y;
+  let dx=to.x-from.x,dy=to.y-from.y;
+  // A partial edge cell can place an off-centre anchor outside the playable map.
+  if(grid&&bounds){
+    const clampStep=(delta,min,max)=>Math.min(Math.floor(max/grid.size)*grid.size,
+      Math.max(Math.ceil(min/grid.size)*grid.size,delta));
+    dx=clampStep(dx,bounds.x-base.x,bounds.x+bounds.width-base.x);
+    dy=clampStep(dy,bounds.y-base.y,bounds.y+bounds.height-base.y);
+  }
   return [{...base,x:base.x+dx,y:base.y+dy},...holes.map(s=>s.type==="polygon"
     ? {...s,points:s.points.map((n,i)=>n+(i%2?dy:dx))}
     : {...s,x:s.x+dx,y:s.y+dy})];
@@ -92,13 +99,17 @@ export function validPolygon(points,bounds) {
   return true;
 }
 
-export function sanitizeDraft(input,{bounds,radius,grid=null}) {
+export function sanitizeDraft(input,{bounds,radius,grid=null,allowOverhang=false}) {
   if (!Number.isFinite(radius) || radius<=0 || !Array.isArray(input) ||
       input.length<1 || input.length>MAX_HOLES+1) return null;
   const [base,...holes]=input;
   if (!base || base.type!=="circle" || base.hole || !pointOK(base,bounds)) return null;
   const shapes=[{type:"circle",x:base.x,y:base.y,radius,gridBased:false}];
-  const limits=grid?paddedLimits(bounds,grid.size):bounds;
+  // A saved passage moves with its circle, including the part outside the map.
+  // Limit coordinates to at most one original map span beyond each edge.
+  const extent=allowOverhang?{x:bounds.x-bounds.width,y:bounds.y-bounds.height,
+    width:3*bounds.width,height:3*bounds.height}:bounds;
+  const limits=grid?paddedLimits(extent,grid.size):extent;
   for(const s of holes) {
     if(!s || s.hole!==true) return null;
     if(s.type==="rectangle" && (!s.rotation || s.rotation===0)
@@ -108,7 +119,7 @@ export function sanitizeDraft(input,{bounds,radius,grid=null}) {
       if(!pointOK(snapped,limits)||!pointOK({x:snapped.x+snapped.width,y:snapped.y+snapped.height},limits))return null;
       shapes.push(snapped);
     }
-    else if(s.type==="polygon" && validPolygon(s.points,bounds))
+    else if(s.type==="polygon" && validPolygon(s.points,extent))
       shapes.push({type:"polygon",points:[...s.points],hole:true});
     else return null;
   }
