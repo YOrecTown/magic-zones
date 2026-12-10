@@ -1,4 +1,4 @@
-import {pointOK,rectFrom,polygonFrom,validPolygon,MAX_HOLES,MAX_VERTICES} from "./geometry.mjs";
+import {pointOK,rectFrom,MAX_HOLES} from "./geometry.mjs";
 
 const NS="http://www.w3.org/2000/svg";
 function svg(name,attrs={},parent) {
@@ -13,7 +13,7 @@ function drawShape(parent,s,attrs={}) {
   if(s.type==="polygon") return svg("polygon",{points:s.points.join(" "),...attrs},parent);
 }
 export function disposeEditor() { document.querySelector(".mz-editor")?.dispatchEvent(new Event("mz-close")); }
-export function editOnMap(context,existing,{onSave,onCancel}={}) {
+export function editOnMap(context,existing,{onSave,onCancel,delegated=false}={}) {
   disposeEditor();
   const view=canvas.app.canvas ?? canvas.app.view;
   if (!view?.getBoundingClientRect || !canvas.stage) throw Error("Нет доступа к карте.");
@@ -25,7 +25,7 @@ export function editOnMap(context,existing,{onSave,onCancel}={}) {
   document.body.append(panel);
   const scope=new AbortController();
   const listen=(target,type,fn,opts={})=>target.addEventListener(type,fn,{...opts,signal:scope.signal});
-  const maskId="mz-"+crypto.randomUUID();
+  const maskId="mz-"+foundry.utils.randomID();
 
   function cleanup() {
     if(closed)return;
@@ -58,24 +58,15 @@ export function editOnMap(context,existing,{onSave,onCancel}={}) {
     }
     const ink={fill:"#fff5a6","fill-opacity":.12,stroke:"#fff5a6","stroke-width":2,"vector-effect":"non-scaling-stroke"};
     if(tool==="rect"&&vertices.length&&hover)drawShape(root,rectFrom(vertices[0],hover),ink);
-    if(tool==="poly"&&vertices.length){
-      svg("polyline",{...ink,points:[...vertices,...(hover?[hover]:[])].map(p=>p.x+","+p.y).join(" ")},root);
-      for(const p of vertices)svg("circle",{cx:p.x,cy:p.y,r:4,fill:"#fff5a6"},root);
-    }
   }
   function tick(){ if(closed)return; if(canvas.scene?.id!==context.sceneId||canvas.level?.id!==context.levelId){cleanup();return} preview(); frame=requestAnimationFrame(tick); }
   function choose(t){
     if(holes.length>=MAX_HOLES){ui.notifications.warn("Достигнут предел вырезов.");return}
     tool=t;vertices=[];render();
   }
-  function addPoly(){
-    const s=polygonFrom(vertices);
-    if(!validPolygon(s.points,context.bounds)){ui.notifications.warn("Нужно от трёх точек, без пересечения сторон.");return}
-    holes.push(s);tool=null;vertices=[];render();
-  }
   function back(){
     if(tool){tool=null;vertices=[]}
-    else if(stage==="confirm")stage="center";
+    else if(stage==="confirm"){stage="center";base=null;}
     else {stage="center";base=null}
     render();
   }
@@ -88,8 +79,8 @@ export function editOnMap(context,existing,{onSave,onCancel}={}) {
   function render(){
     dirty=true;panel.replaceChildren();
     const heading=document.createElement("strong"), copy=document.createElement("p"), row=document.createElement("div");
-    heading.textContent="Рост растений • "+(stage==="holes"?"Что оставить свободным?":"Куда поставить зону?");
-    copy.textContent=busy?"Сохраняю…":stage==="center"?"Щёлкни по карте, чтобы выбрать центр круга (100 фт).":stage==="confirm"?"Центр выбран. Подтверди его, чтобы перейти к вырезам.":tool==="rect"?(vertices.length?"Щёлкни по противоположному углу.":"Щёлкни по первому углу выреза."):tool==="poly"?"Отметь углы по порядку и нажми «Замкнуть вырез».":"Отметь дороги или участки без зарослей. Вырезов: "+holes.length;
+    heading.textContent="Рост растений · "+(stage==="holes"?"2 из 2: свободные проходы":"1 из 2: место зоны");
+    copy.textContent=busy?"Сохраняю…":stage==="center"?"Щёлкни на карте там, где должен быть центр круга.":stage==="confirm"?"Нажми «Подтвердить место», чтобы выбрать свободные проходы.":tool==="rect"?(vertices.length?"Щёлкни по противоположному углу прохода.":"Щёлкни на карте по первому углу прохода."):"Цветная заливка — заросли. Чтобы оставить участок свободным, нажми «Добавить проход». Проходов: "+holes.length;
     row.className="mz-actions";panel.append(heading,copy,row);
     const btn=(label,fn,primary=false,disabled=false)=>{
       const b=document.createElement("button");b.type="button";b.textContent=label;b.disabled=busy||disabled;
@@ -97,13 +88,12 @@ export function editOnMap(context,existing,{onSave,onCancel}={}) {
     };
     if(stage==="confirm"){btn("Подтвердить место",()=>{stage="holes";render()},true);btn("Выбрать заново",back);}
     if(stage==="holes"){
-      if(tool==="poly"){btn("Замкнуть вырез",addPoly,true,vertices.length<3);btn("Убрать последнюю точку",()=>{vertices.pop();render()},false,!vertices.length);}
       if(tool)btn("Отменить этот вырез",back);
       else{
-        btn("Вырез: прямоугольник",()=>choose("rect"));btn("Вырез: по точкам",()=>choose("poly"));
-        btn("Убрать последний вырез",()=>{holes.pop();render()},false,!holes.length);
+        btn("Добавить проход",()=>choose("rect"));
+        btn("Убрать последний проход",()=>{holes.pop();render()},false,!holes.length);
         btn("Изменить центр",back);
-        btn(holes.length?"Готово":"Готово без исключений",save,true);
+        btn(delegated?"Подтвердить и отправить":holes.length?"Разместить зону":"Разместить без проходов",save,true);
       }
     }
     btn("Отмена",cancel);
@@ -118,7 +108,7 @@ export function editOnMap(context,existing,{onSave,onCancel}={}) {
     else if(tool==="rect"){
       if(!vertices.length)vertices=[p];
       else {const rect=rectFrom(vertices[0],p);if(rect.width<1||rect.height<1)return;holes.push(rect);tool=null;vertices=[];}
-    } else if(tool==="poly"&&vertices.length<MAX_VERTICES)vertices.push(p);
+    }
     render();
   },{capture:true});
   listen(window,"keydown",e=>{if(e.key==="Escape"&&!busy){e.preventDefault();e.stopImmediatePropagation();if(tool)back();else cancel();}},{capture:true});

@@ -8,3 +8,6 @@
 .mz-panel button:disabled{opacity:.55}
 .mz-row span{flex:1 0 11rem}
 .mz-dialog label{display:block;margin:7px 0}
+
+.mz-swatch{flex:0 0 11px;width:11px;height:11px;border:1px solid #fff9;border-radius:50%}
+.mz-panel button.mz-primary{font-weight:600}

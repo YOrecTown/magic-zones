@@ -1,9 +1,9 @@
-import {sanitizeDraft,canSubmit,TTL} from "./geometry.mjs";
+import {sanitizeDraft,canSubmit,newestDraft,zoneAppearance,TTL} from "./geometry.mjs";
 import {editOnMap,disposeEditor} from "./editor.mjs";
 
 const ID="magic-zones", LABEL="Рост растений";
 const grants=new Map();
-let editorGrant=null;
+let editorGrant=null, waitingDraft=null, inviteTimer=null, inviteDismissed=null;
 const now=()=>Date.now();
 const state=r=>r?.getFlag(ID,"zone");
 const scenes=(scene=canvas.scene)=>Array.from(scene?.regions??[]);
@@ -37,14 +37,14 @@ async function commit(ctx,raw,target) {
     await current.update({shapes});
     return current;
   }
-  const visibility=CONST.REGION_VISIBILITY.LAYER ?? CONST.REGION_VISIBILITY.GM ?? CONST.REGION_VISIBILITY.ALWAYS;
-  const n=scenes(scene).filter(r=>state(r)?.type==="active").length;
+  const visibleZones=scenes(scene).filter(r=>state(r)?.type==="active"&&state(r)?.levelId===ctx.levelId);
+  const n=visibleZones.length;
   const byName=new Set(scenes(scene).map(r=>r.name));
   let name=LABEL, i=n+1;
   while(byName.has(name))name=LABEL+" "+i++;
   const [region]=await scene.createEmbeddedDocuments("Region",[{
-    name,shapes,color:"#5e9850",levels:[ctx.levelId],visibility,highlightMode:"shapes",
-    restriction:{enabled:false},flags:{[ID]:{zone:{type:"active",preset:"plant-growth",levelId:ctx.levelId}}},
+    name,shapes,levels:[ctx.levelId],...zoneAppearance(CONST.REGION_VISIBILITY,visibleZones.map(r=>String(r.color))),
+    restriction:{enabled:false},flags:{[ID]:{zone:{type:"active",preset:"plant-growth",levelId:ctx.levelId,visual:1}}},
     behaviors:[{name:"Рост растений: ходьба ×4",type:"modifyMovementCost",system:{difficulties:{walk:4}}}]
   }]);
   if(!region)throw Error("Foundry не создала область.");
@@ -64,38 +64,74 @@ function localSceneEdit(target) {
 }
 
 function panelClose(){document.querySelector(".mz-manager")?.remove();}
+function playerDraft() {
+  const available=scenes().filter(r=>state(r)?.type==="draft"&&r.testUserPermission(game.user,owner()));
+  const entry=newestDraft(available.map(r=>({region:r,...state(r)})),game.user.id,canvas.level?.id,now());
+  return entry?.region;
+}
+function scheduleInvite() {
+  if(game.user.isGM)return;
+  clearTimeout(inviteTimer);
+  const r=playerDraft();
+  if(!r)return;
+  const refresh=()=>{
+    if(!canvas.ready)return;
+    const draft=playerDraft();
+    if(draft?.id!==r.id){if(document.querySelector(".mz-manager[data-player]"))manager(true);return;}
+    if(inviteDismissed!==r.id&&!document.querySelector(".mz-editor"))manager(true);
+  };
+  if(!document.querySelector(".mz-editor")&&inviteDismissed!==r.id)setTimeout(refresh,100);
+  inviteTimer=setTimeout(refresh,Math.max(500,state(r).expires-now()+150));
+}
+async function showOldZones() {
+  if(!game.user.isGM||game.users.activeGM?.id!==game.user.id)return;
+  const scene=canvas.scene;
+  if(!scene)return;
+  const all=scenes(scene);
+  for(const r of all.filter(r=>state(r)?.type==="active"&&!state(r)?.visual&&r.visibility===CONST.REGION_VISIBILITY.LAYER)){
+    const used=all.filter(o=>o.id!==r.id&&state(o)?.visual&&state(o)?.levelId===state(r).levelId).map(o=>String(o.color));
+    await r.update({...zoneAppearance(CONST.REGION_VISIBILITY,used),["flags."+ID+".zone.visual"]:1});
+  }
+}
 function startDraft(region) {
   const d=state(region), ctx=context();
   if(!ctx||region.parent?.id!==ctx.sceneId||d?.levelId!==ctx.levelId){warn("Открой сцену и уровень, на котором выдано размещение.");return}
-  if(d?.type!=="draft"||d.player!==game.user.id||now()>=d.expires||!region.testUserPermission(game.user,owner()))return;
+  if(d?.type!=="draft"||d.player!==game.user.id||now()>=d.expires||!region.testUserPermission(game.user,owner())){warn("Это размещение больше недоступно. Попроси мастера выдать его снова.");return;}
   if(editorGrant===region.id&&document.querySelector(".mz-editor"))return;
   const initial=sanitizeDraft(region.toObject().shapes,ctx);
-  panelClose(); editorGrant=region.id;
-  editOnMap(ctx,initial,{
+  editorGrant=region.id;
+  try { editOnMap(ctx,initial,{
+    delegated:true,
     onSave:async shapes=>{
       const g=game.scenes.get(ctx.sceneId)?.regions.get(region.id);
       if(!g||now()>=d.expires)throw Error("Время истекло или мастер отозвал размещение.");
       if(!game.users.get(d.gm)?.active)throw Error("Мастер, выдавший размещение, сейчас не в игре.");
       const clean=sanitizeDraft(shapes,ctx);
       if(!clean)throw Error("Проверь центр и границы вырезов.");
-      await g.update({shapes:clean,["flags."+ID+".submission"]:foundry.utils.randomID()});
+      waitingDraft=region.id;
+      try { await g.update({shapes:clean,["flags."+ID+".submission"]:foundry.utils.randomID()}); }
+      catch(e){waitingDraft=null;throw e;}
       editorGrant=null;
-      info("Чертёж отправлен мастеру.");
+      if(waitingDraft===region.id)info("Отправлено. Зона появится на карте, когда Foundry подтвердит размещение.");
     },
-    onCancel:()=>{editorGrant=null;}
-  });
+    onCancel:()=>{editorGrant=null;manager(true);}
+  }); panelClose(); }
+  catch(e){editorGrant=null;throw e;}
 }
 
 async function grantTo(user,target) {
   const ctx=context(); if(!ctx)return;
-  const expires=now()+TTL;
+  const issuedAt=now(), expires=issuedAt+TTL;
   const scene=game.scenes.get(ctx.sceneId);
+  if(Array.from(grants.values()).some(g=>g.ctx.sceneId===ctx.sceneId&&g.ctx.levelId===ctx.levelId&&g.userId===user.id&&g.expires>issuedAt)){
+    warn("У этого игрока уже есть размещение. Сначала отзови его или дождись подтверждения.");return;
+  }
   const nonce=foundry.utils.randomID();
   const [draft]=await scene.createEmbeddedDocuments("Region",[{
-    name:"Черновик: "+LABEL,shapes:target?.toObject().shapes??[],levels:[ctx.levelId],
+    name:target?"Правка: "+target.name:"Размещение: "+LABEL,shapes:target?.toObject().shapes??[],levels:[ctx.levelId],
     visibility:CONST.REGION_VISIBILITY.LAYER ?? CONST.REGION_VISIBILITY.ALWAYS,
     ownership:{default:CONST.DOCUMENT_OWNERSHIP_LEVELS.NONE,[user.id]:owner()},
-    flags:{[ID]:{zone:{type:"draft",gm:game.user.id,player:user.id,levelId:ctx.levelId,expires,nonce}}}
+    flags:{[ID]:{zone:{type:"draft",gm:game.user.id,player:user.id,levelId:ctx.levelId,issuedAt,expires,nonce,editing:!!target}}}
   }]);
   if(!draft)throw Error("Не удалось создать черновик.");
   const id=draft.id;
@@ -117,9 +153,14 @@ async function receive(region,changed,userId) {
   try {
     active=await commit(g.ctx,region.toObject().shapes,g.target);
     grants.delete(region.id);
+  } catch(e) {
+    await region.update({["flags."+ID+".result"]:{ok:false,id:delta}}).catch(console.error);
+    throw e;
   } finally { g.busy=false; }
   info("Размещение принято: "+active.name);
   // A failure to remove an inert draft must not retry an already-applied zone.
+  try {await region.update({["flags."+ID+".result"]:{ok:true,id:delta,name:active.name}});}
+  catch(e){console.warn("[magic-zones] Статус принятия не сохранён",e);}
   try {await region.delete();} catch(e) {console.warn("[magic-zones] Черновик уже обработан",e);}
 }
 
@@ -145,12 +186,22 @@ async function revoke(region){
   await region.delete();info("Размещение отозвано.");
 }
 
-function manager(){
+function manager(force=false){
   const ctx=context(); if(!ctx)return;
-  if(document.querySelector(".mz-manager")){panelClose();return;}
+  if(document.querySelector(".mz-manager")){
+    if(force!==true){if(!game.user.isGM)inviteDismissed=playerDraft()?.id;panelClose();return;}
+    panelClose();
+  }
   const panel=document.createElement("section");panel.className="mz-panel mz-manager";
   const header=document.createElement("strong");header.textContent="Магические зоны";
-  const message=document.createElement("p");message.textContent=game.user.isGM?"Рост растений · 100 фт · ходьба ×4":"Выбери выданный мастером черновик.";
+  const message=document.createElement("p");
+  const assignment=game.user.isGM?null:playerDraft();
+  if(!game.user.isGM){
+    panel.dataset.player="true";
+    const gm=game.users.get(state(assignment)?.gm)?.name;
+    message.textContent=assignment?(gm??"Мастер")+" передал тебе «Рост растений». Выбери центр на карте, затем оставь свободные проходы.":"На этом уровне мастер пока не передал тебе размещение.";
+    if(assignment&&state(assignment).editing)message.textContent=(gm??"Мастер")+" передал тебе правку уже размещённой зоны. Можно изменить её центр или проходы.";
+  }else message.textContent="Рост растений · 100 фт · ходьба ×4";
   panel.append(header,message);
   function row(name){
     const div=document.createElement("div");div.className="mz-row";panel.append(div);
@@ -158,16 +209,21 @@ function manager(){
   }
   function btn(r,name,action){const b=document.createElement("button");b.type="button";b.textContent=name;b.addEventListener("click",run(action));r.append(b);}
   const bar=row();
+  if(assignment){
+    btn(bar,state(assignment).editing?"Изменить зону":"Начать размещение",()=>startDraft(assignment));
+    bar.lastChild.classList.add("mz-primary");
+    if(waitingDraft===assignment.id){bar.lastChild.disabled=true;bar.lastChild.textContent="Отправлено мастеру";}
+  }
   if(game.user.isGM){
     btn(bar,"Разместить самому",()=>{panelClose();localSceneEdit()});
     btn(bar,"Передать размещение",async()=>{panelClose();await choosePlayer()});
   }
-  btn(bar,"Закрыть",panelClose);
+  btn(bar,"Закрыть",()=>{if(assignment)inviteDismissed=assignment.id;panelClose();});
   for(const region of scenes()){
     const s=state(region);
     if(s?.levelId!==ctx.levelId)continue;
     if(s.type==="active"&&game.user.isGM){
-      const r=row(region.name);
+      const r=row(region.name); const swatch=document.createElement("i"); swatch.className="mz-swatch";swatch.style.backgroundColor=String(region.color);r.prepend(swatch);
       btn(r,"Изменить",()=>{panelClose();localSceneEdit(region)});
       btn(r,"Передать правку",async()=>{panelClose();await choosePlayer(region)});
       btn(r,"Снять",async()=>{panelClose();await removeZone(region)});
@@ -176,8 +232,6 @@ function manager(){
     if(game.user.isGM){
       const name=grants.has(region.id)?(game.users.get(s.player)?.name??"Игрок")+" · черновик":"Неактивный черновик";
       btn(row(name),"Отозвать",async()=>{panelClose();await revoke(region)});
-    } else if(s.player===game.user.id&&s.expires>now()&&region.testUserPermission(game.user,owner())){
-      btn(row(region.name),"Открыть черновик",()=>startDraft(region));
     }
   }
   document.body.append(panel);
@@ -187,17 +241,29 @@ Hooks.on("getSceneControlButtons",controls=>{
   const tokens=controls.tokens;
   if(!tokens?.tools)return;
   tokens.tools.magicZones={name:"magicZones",title:"Магические зоны",icon:"fa-solid fa-seedling",
-    order:Object.keys(tokens.tools).length,button:true,visible:true,onChange:run(manager)};
+    order:Object.keys(tokens.tools).length,button:true,visible:true,onChange:run(()=>manager())};
 });
 Hooks.on("createRegion",(r,_opts,userId)=>{
   const s=state(r);
   if(!game.user.isGM&&s?.type==="draft"&&s.player===game.user.id&&s.gm===userId&&game.users.get(userId)?.isGM
       &&r.parent?.id===canvas.scene?.id&&s.levelId===canvas.level?.id)
-    run(()=>startDraft(r))();
+    run(scheduleInvite)();
 });
-Hooks.on("updateRegion",(r,changes,_opts,userId)=>run(()=>receive(r,changes,userId))());
+Hooks.on("updateRegion",(r,changes,_opts,userId)=>{
+  if(game.user.isGM){run(()=>receive(r,changes,userId))();return;}
+  if(waitingDraft!==r.id||userId!==state(r)?.gm)return;
+  const result=changes?.flags?.[ID]?.result ?? changes?.["flags."+ID+".result"];
+  if(!result)return;
+  waitingDraft=null;
+  if(result.ok)info("Зона размещена: "+result.name);
+  else {warn("Зону не удалось разместить. Открой её снова и проверь границы.");run(()=>manager(true))();}
+});
 Hooks.on("deleteRegion",r=>{
   grants.delete(r.id);
-  if(editorGrant===r.id){editorGrant=null;disposeEditor();info("Черновик закрыт мастером.");}
+  const wasWaiting=waitingDraft===r.id;
+  if(editorGrant===r.id){editorGrant=null;disposeEditor();if(!wasWaiting)info("Размещение закрыто мастером.");}
+  if(wasWaiting){waitingDraft=null;info("Черновик закрыт. Проверь зону на карте.");}
+  if(!game.user.isGM&&state(r)?.player===game.user.id&&document.querySelector(".mz-manager[data-player]"))run(()=>manager(true))();
 });
-Hooks.on("canvasTearDown",()=>{panelClose();disposeEditor();editorGrant=null;});
+Hooks.on("canvasTearDown",()=>{clearTimeout(inviteTimer);panelClose();disposeEditor();editorGrant=null;inviteDismissed=null;});
+Hooks.on("canvasReady",run(async()=>{if(game.user.isGM)await showOldZones();else scheduleInvite();}));

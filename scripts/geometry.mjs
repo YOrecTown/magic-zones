@@ -64,3 +64,14 @@ export function sanitizeDraft(input,{bounds,radius}) {
 export function canSubmit(grant,userId,now) {
   return !!grant && grant.userId===userId && !grant.busy && now<grant.expires;
 }
+
+const PLANT_COLORS=["#218b38","#a26319","#18877d","#7c6ba5"];
+export function zoneAppearance(visibility,used=[]) {
+  const usedColors=used.map(c=>c.toLowerCase());
+  const color=PLANT_COLORS.find(c=>!usedColors.includes(c))??PLANT_COLORS[used.length%PLANT_COLORS.length];
+  return {visibility:visibility.ALWAYS,highlightMode:"shapes",color,displayMeasurements:false};
+}
+export function newestDraft(entries,userId,levelId,time) {
+  return entries.filter(d=>d.type==="draft"&&d.player===userId&&d.levelId===levelId&&d.expires>time)
+    .sort((a,b)=>(b.issuedAt??b.expires)-(a.issuedAt??a.expires))[0];
+}
